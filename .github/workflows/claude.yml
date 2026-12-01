@@ -4,22 +4,26 @@
 # Trust rule: the actor AND the author of the thread it is working on must both
 # have write access. A trusted maintainer commenting on an outside contributor's
 # issue or PR would otherwise hand attacker-written text (the issue body, the PR
-# description, the diff) to the agent. The job's `if` only matches the event
-# and the `@claude` text, so a comment without a mention never starts a runner.
+# description, the diff) to the agent. The job's `if` rejects Bot senders
+# and matches the event and `@claude` text, so neither a bot nor a comment
+# without a mention starts a runner.
+# The `trusted` step's permission lookup also refuses bots, but this filter
+# stops them before a runner starts.
 # It does not read author_association: on an organization's repository the
 # event payload reports a member whose membership is private as CONTRIBUTOR,
 # so that filter turned the bot away from the people it serves, and MEMBER or
-# COLLABORATOR also covers read-only and triage users. The gate is the
-# `trusted` step: it asks the collaborators API for the permission of the
-# thread author and of the commenter, and unless both are admin, maintain or
-# write, the job stops before the checkout and the agent. The action checks
+# COLLABORATOR also covers read-only and triage users. The `trusted` step
+# asks the collaborators API for the permission of the thread author and
+# commenter, and unless both are admin, maintain or write, the job stops
+# before the checkout and the agent. The action checks
 # the commenter's write access again itself. Inside the thread, only comments
 # by people with write access reach the agent's prompt
 # (include_comments_by_actor below).
 #
 # Pull requests from forks are skipped even when the author is trusted: the
 # action checks out the PR branch, and a fork branch is code from outside this
-# repository.
+# repository. Since v1.0.288 the action also refuses fork PRs by default
+# (allow_fork_prs); this workflow's guards run first.
 #
 # Auth: CLAUDE_CODE_OAUTH_TOKEN (subscription token, no metered API key). The
 # action exchanges the job's OIDC token for a short-lived token of the Claude
@@ -52,6 +56,7 @@ on:
 jobs:
   claude:
     if: |
+      github.event.sender.type != 'Bot' &&
       ((github.event_name == 'issue_comment' &&
         contains(github.event.comment.body, '@claude')) ||
        (github.event_name == 'pull_request_review_comment' &&
@@ -99,7 +104,7 @@ jobs:
       # an organization's repository MEMBER and COLLABORATOR also cover
       # read-only and triage users, and a private member shows as CONTRIBUTOR.
       # Each login is asked once, and a lookup that fails counts as no access.
-      # This step is the bot's only gate, since the job's `if` checks no one.
+      # This step checks write access for people; the job's `if` rejects bots.
       # The thread author comes first, then the commenter: the author of the
       # comment or review that mentions @claude, or for an issue event the
       # sender who opened or assigned it. When either lacks write access the
@@ -203,7 +208,7 @@ jobs:
       # reports, and the review would post its checklist with no findings.
       - name: Run Claude Code
         if: steps.guard.outputs.skip == 'false' && steps.trusted.outputs.run == 'true'
-        uses: anthropics/claude-code-action@acfe7992852970efb4fee683d63d628e3e52df67 # v1.0.286
+        uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8 # v1.0.291
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"

@@ -316,7 +316,9 @@ jobs:
       # A PR from a fork stops here. Its pull_request run has no secrets, but
       # on any other trigger the action does not restore .claude/ and
       # .mcp.json from the base branch, so the fork's hooks and MCP servers
-      # would start beside the App token. Only an explicit false passes.
+      # would start beside the App token. Only an explicit false passes. Since
+      # v1.0.288 the action also refuses fork PRs by default (allow_fork_prs);
+      # this workflow's guards run first.
       #
       # So does a PR whose author lacks write access, by the same lookup. An
       # organization member with read or triage access can open a PR from a
@@ -348,7 +350,7 @@ jobs:
       # For a bot's PR in this repository the action takes its config from
       # the PR's base branch, whoever can push there (chooseConfigBranch,
       # src/github/operations/config-branch.ts lines 38-46, with the base
-      # read from the event, src/entrypoints/run.ts lines 316-333). So agent
+      # read from the event, src/entrypoints/run.ts lines 399-416). So agent
       # mode runs only when the event's base and the PR's live base are both
       # the default branch REST names, which Dependabot targets unless its
       # target-branch option says otherwise; any other base fails the step.
@@ -578,15 +580,15 @@ jobs:
             tr '\0' '\n' < "$list"
           fi
 
-      # SHA-pinned anthropics/claude-code-action v1.0.280. Bump by re-resolving
+      # SHA-pinned anthropics/claude-code-action v1.0.291. Bump by re-resolving
       # the tag's commit (the tag is annotated, so peel it):
-      #   gh api repos/anthropics/claude-code-action/git/refs/tags/v1.0.280
+      #   gh api repos/anthropics/claude-code-action/git/refs/tags/v1.0.291
       #
       # Project config. On a pull_request event the action replaces .claude/,
       # .mcp.json, .claude.json, CLAUDE.md, CLAUDE.local.md, AGENTS.md,
       # .gitmodules, .ripgreprc and .husky at the checkout's root before the
       # CLI starts, in tag and agent mode alike (src/entrypoints/run.ts lines
-      # 316-357, ahead of runClaude at line 396; the list is SENSITIVE_PATHS,
+      # 399-448, ahead of runClaude at line 489; the list is SENSITIVE_PATHS,
       # src/github/operations/restore-config.ts lines 27-37, at the pinned
       # commit), so the PR's hooks, settings and MCP servers never start. The
       # copies come from the branch chooseConfigBranch picks
@@ -636,7 +638,7 @@ jobs:
       # reports, and the review would post its checklist with no findings.
       - name: Run Claude code review
         id: claude-review
-        uses: anthropics/claude-code-action@469588f42e6b1e94cd14ad09dccfeaec772ce0fd # v1.0.280
+        uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8 # v1.0.291
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
@@ -873,7 +875,7 @@ jobs:
           fi
 
 
-      # SHA-pinned anthropics/claude-code-action v1.0.280 Cheap model (Haiku) —
+      # SHA-pinned anthropics/claude-code-action v1.0.291 Cheap model (Haiku):
       # this is a one-shot classification, not a review. With a prompt and no
       # track_progress the action runs in agent mode, which adds no tools of
       # its own. Reads inside the workspace need no allow rule, so naming only
@@ -888,7 +890,7 @@ jobs:
       # mode, where a safety review can approve a tool no allow rule covers.
       - name: Extract the merge verdict
         id: extract
-        uses: anthropics/claude-code-action@469588f42e6b1e94cd14ad09dccfeaec772ce0fd # v1.0.280
+        uses: anthropics/claude-code-action@b316733c35db57a22f891345e735bf74e2ed4ac8 # v1.0.291
         env:
           # Strips Anthropic, cloud and Actions credentials (the OAuth token,
           # the OIDC request token) from the environment of the processes the
@@ -1069,7 +1071,11 @@ jobs:
             reason="This PR comes from a fork. A maintainer must review it locally and apply \`review-ack\` after this run starts."
           elif [ "$CHECK_RESULT" != success ]; then
             verdict=INCONCLUSIVE
-            reason="The Dependabot commit check did not complete (job result: \`$CHECK_RESULT\`), so the gate cannot tell whether this PR needed a review."
+            if [ "$CHECK_RESULT" = failure ]; then
+              reason="The Dependabot commit check failed (job result: \`$CHECK_RESULT\`), so the gate cannot tell whether this PR needed a review."
+            else
+              reason="The Dependabot commit check did not complete (job result: \`$CHECK_RESULT\`), so the gate cannot tell whether this PR needed a review."
+            fi
           elif [ "$DEPENDABOT_PURE" = true ]; then
             verdict=PASS
             dependabot=yes
