@@ -131,7 +131,9 @@ The core library installs on Python 3.11 through 3.14. Some optional extras do n
 |--------|---------------------|
 | 3.11, 3.12 | Every extra, including `[all]` |
 | 3.13 | Every extra except `[ml]`, `[docs]` and `[all]` |
-| 3.14 | Every extra except `[huggingface]`, `[ml]`, `[docs]` and `[all]` |
+| 3.14 | Every extra except `[huggingface]`, `[llamacpp]`, `[ml]`, `[docs]` and `[all]` |
+
+CI runs the full test suite on 3.11 with `[all,dev]`, and on 3.14 with the extras that install there. 3.12 and 3.13 are the versions in between: the table rows for them follow from the dependency pins and the package classifiers, and CI does not run them.
 
 On 3.13 and later, langchain-community requires numpy 2.1 or newer, while `[ml]` pins numpy 1.26 and `[docs]` needs rapidocr, which requires numpy below 2. On 3.14, the torch 2.6 pinned by `[huggingface]` has no wheels. `[llamacpp]` always compiles from source. On Linux, `[ml]` needs glibc 2.27 or newer.
 
