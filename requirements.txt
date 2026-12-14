@@ -31,9 +31,9 @@
 # LangChain & LangGraph Core
 # -----------------------------------------------------------------------------
 langchain~=1.5.2
-langchain-core~=1.8.5
+langchain-core~=1.9.2
 langchain-community~=0.4.2
-langgraph~=1.2.24
+langgraph~=1.2.25
 
 # -----------------------------------------------------------------------------
 # Primary LLM Provider SDKs
