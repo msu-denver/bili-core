@@ -13,7 +13,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from flask import Flask, g, jsonify, make_response, request
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.graph import MessagesState, StateGraph
 
 from bili.auth.auth_manager import AuthManager
 from bili.flask_api.flask_utils import (
@@ -875,6 +876,29 @@ class TestRealFlaskAppRoutes:
         )
         assert resp.status_code == 200
         assert "text/event-stream" in resp.content_type
+
+    def test_nova_stream_delivers_whole_reply_once(self) -> None:
+        """Bedrock can return a complete assistant message instead of chunks."""
+        reply = AIMessage(
+            content=[
+                {"type": "text", "text": "Hello"},
+                {"type": "text", "text": " from Nova"},
+            ]
+        )
+        graph = StateGraph(MessagesState)
+        graph.add_node("model", lambda state: {"messages": [reply]})
+        graph.set_entry_point("model")
+        mod = self._reload_with_mocks(self._make_auth_manager(), graph.compile())
+        response = mod.app.test_client().post(
+            "/nova_stream",
+            headers={"Authorization": "Bearer any-token"},
+            json={"prompt": "Hello"},
+        )
+        assert response.status_code == 200
+        assert response.get_data(as_text=True) == (
+            'event: token\ndata: {"content": "Hello from Nova"}\n\n'
+            "event: done\ndata: {}\n\n"
+        )
 
     def test_nova_stream_missing_body_returns_400(self):
         """The /nova_stream route returns 400 when the parsed body is empty."""

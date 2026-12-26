@@ -37,7 +37,7 @@ declare it at load time with ``load_model(..., required_input_modalities=
 import logging
 from typing import Any, AsyncGenerator, Dict, Generator, Optional, Sequence, Union
 
-from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from bili.iris.multimodal import normalise_prompt
 
@@ -58,8 +58,8 @@ def stream_agent(
 ) -> Generator[str, None, None]:
     """Stream tokens from a compiled LangGraph agent.
 
-    Uses LangGraph's ``.stream(stream_mode="messages")`` to yield
-    individual token strings as they arrive from the LLM.
+    Uses LangGraph's ``.stream(stream_mode="messages")`` to yield text
+    as it arrives. Models without token streaming emit the full reply once.
 
     Args:
         agent: A compiled LangGraph (``CompiledStateGraph``).
@@ -213,17 +213,15 @@ def _build_input(prompt: Prompt, overrides: Optional[Dict[str, Any]]) -> Dict[st
 def _extract_token(chunk: Any) -> Optional[str]:
     """Extract token content from a LangGraph stream chunk.
 
-    ``stream_mode="messages"`` yields ``(message_chunk, metadata)``
-    tuples.  This function handles that format and falls back to
-    direct attribute access.
+    ``stream_mode="messages"`` yields ``(message, metadata)`` tuples.
+    A message can be a full reply or an incremental chunk.
     """
     if isinstance(chunk, tuple) and len(chunk) >= 1:
-        msg_chunk = chunk[0]
-        # Only yield AI text tokens; skip tool call chunks and other types
-        if not isinstance(msg_chunk, AIMessageChunk):
+        message = chunk[0]
+        # AIMessageChunk inherits from AIMessage. Both can carry non-text blocks.
+        if not isinstance(message, AIMessage):
             return None
-        content = getattr(msg_chunk, "content", "")
-        return content if content else None
+        return message.text or None
 
     if hasattr(chunk, "content") and chunk.content:
         return chunk.content
