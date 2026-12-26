@@ -195,6 +195,32 @@ class TestExecuteQuery:
 class TestInitWeatherApiTool:
     """Verify tool construction and missing-key guard."""
 
+    @pytest.mark.parametrize("stage", ["geocode", "weather"])
+    @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "example"}, clear=False)
+    @patch("bili.iris.tools.api_open_weather.requests.get")
+    def test_request_failure_reaches_model_as_tool_error(
+        self, mock_get: MagicMock, stage: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        geocode = MagicMock()
+        geocode.json.return_value = [{"lat": 39.7, "lon": -104.9}]
+        timeout = requests.exceptions.Timeout("https://example.invalid/?appid=example")
+        mock_get.side_effect = [timeout] if stage == "geocode" else [geocode, timeout]
+        tool = init_weather_api_tool("ow", "Weather")
+
+        result = tool.invoke(
+            {
+                "type": "tool_call",
+                "id": "call-1",
+                "name": "ow",
+                "args": {"query": "Denver"},
+            }
+        )
+
+        assert result.tool_call_id == "call-1"
+        assert result.status == "error"
+        assert result.content == "Could not retrieve weather data from OpenWeatherMap."
+        assert "appid=" not in caplog.text
+
     @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "x"}, clear=False)
     def test_builds_tool(self):
         tool = init_weather_api_tool("ow", "desc")
