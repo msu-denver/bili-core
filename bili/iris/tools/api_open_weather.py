@@ -48,7 +48,7 @@ import re
 import urllib.parse
 
 import requests
-from langchain_core.tools import Tool
+from langchain_core.tools import Tool, ToolException
 
 from bili.streamlit_ui.utils.streamlit_utils import conditional_cache_resource
 from bili.utils.logging_utils import get_logger
@@ -78,6 +78,15 @@ def sanitize_input(input_str):
     return urllib.parse.quote(sanitized)  # URL-encode the cleaned string
 
 
+def _coordinates(location: object) -> tuple[float, float]:
+    """Validate one location before using its coordinates in the weather URL."""
+    if not isinstance(location, dict) or not all(
+        type(location.get(key)) in (int, float) for key in ("lat", "lon")
+    ):
+        raise ToolException("OpenWeatherMap returned invalid coordinates.")
+    return location["lat"], location["lon"]
+
+
 def get_geocode(city_name, state_code="CO", country_code="US"):
     """
     Retrieve the geocode (latitude and longitude) for a given city, state, and country.
@@ -87,7 +96,7 @@ def get_geocode(city_name, state_code="CO", country_code="US"):
     API key, which should be stored in the `OPENWEATHERMAP_API_KEY` environment variable.
     The inputs are sanitized to ensure a robust query to the API. The function returns
     the latitude and longitude of the first matching location from the API response.
-    If no location is found or an error occurs during the request, it returns `None, None`.
+    If no location is found, it returns `None, None`.
 
     :param city_name: Name of the city for which geocode is to be retrieved.
     :type city_name: str
@@ -98,9 +107,10 @@ def get_geocode(city_name, state_code="CO", country_code="US"):
         it is set to "US".
     :type country_code: str, optional
     :return: A tuple containing two elements: the latitude and longitude of the city. If
-        no location is found or an error occurs, returns (None, None).
+        no location is found, returns (None, None).
     :rtype: tuple[float, float] | tuple[None, None]
     :raises requests.exceptions.RequestException: If any error occurs during the API request.
+    :raises ToolException: If the response has an unexpected shape.
     """
     api_key = os.environ["OPENWEATHERMAP_API_KEY"]
 
@@ -114,20 +124,19 @@ def get_geocode(city_name, state_code="CO", country_code="US"):
         f"q={sanitized_city},{sanitized_state},{sanitized_country}&limit=5&appid={api_key}"
     )
 
-    try:
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-
-        if data:
-            return data[0]["lat"], data[0]["lon"]
-    except requests.exceptions.RequestException as e:
-        LOGGER.error(f"Error occurred while making the API request: {e}")
-        raise e
-    return None, None
+    response = requests.get(url, timeout=10)
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, list):
+        raise ToolException("OpenWeatherMap returned an invalid list of locations.")
+    if not data:
+        return None, None
+    return _coordinates(data[0])
 
 
-def get_geocode_from_zip(zip_code, country_code="US"):
+def get_geocode_from_zip(
+    zip_code: str, country_code: str = "US", *, raise_on_error: bool = False
+) -> tuple[float, float] | tuple[None, None]:
     """
     Retrieves the geocode (latitude and longitude) for a given zip code.
 
@@ -138,7 +147,9 @@ def get_geocode_from_zip(zip_code, country_code="US"):
     :type zip_code: str
     :param country_code: Country code (defaults to 'US').
     :type country_code: str, optional
-    :return: Tuple containing (latitude, longitude), or (None, None) if an error occurs.
+    :param raise_on_error: Propagate service failures to the weather tool. Direct
+        callers keep the original (None, None) fallback by default.
+    :return: Coordinates, or (None, None) for an unknown ZIP code.
     :rtype: tuple[float, float] | tuple[None, None]
     """
     api_key = os.environ["OPENWEATHERMAP_API_KEY"]
@@ -151,12 +162,14 @@ def get_geocode_from_zip(zip_code, country_code="US"):
 
     try:
         response = requests.get(url, timeout=10)
+        if response.status_code == 404:
+            return None, None
         response.raise_for_status()
-        data = response.json()
-
-        return data.get("lat"), data.get("lon")
-    except requests.exceptions.RequestException as e:
-        LOGGER.error(f"Error occurred while fetching geocode by ZIP code: {e}")
+        return _coordinates(response.json())
+    except (requests.exceptions.RequestException, ToolException) as exc:
+        if raise_on_error:
+            raise
+        LOGGER.error("OpenWeatherMap ZIP lookup failed (%s)", type(exc).__name__)
         return None, None
 
 
@@ -166,8 +179,7 @@ def get_weather(lat, lon):
 
     This function makes a GET request to the OpenWeatherMap API using the provided geographic
     coordinates (latitude and longitude) and an API key accessed from the environment variables.
-    It retrieves the weather information in JSON format and returns it. Logs and raises an exception
-    if any issues occur during the API request.
+    It retrieves the weather information in JSON format and returns it.
 
     :param lat: The latitude of the location for which weather data is required.
         Must be a float or a type convertible to float.
@@ -180,14 +192,9 @@ def get_weather(lat, lon):
     """
     api_key = os.environ["OPENWEATHERMAP_API_KEY"]
     url = f"https://api.openweathermap.org/data/2.5/weather?lat={lat}&lon={lon}&appid={api_key}"
-    try:
-        response = requests.get(url, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-        return data
-    except requests.exceptions.RequestException as e:
-        LOGGER.error(f"Error occurred while making the API request: {e}")
-        raise e
+    response = requests.get(url, timeout=10)
+    response.raise_for_status()
+    return response.json()
 
 
 def execute_query(query: str) -> str:
@@ -195,8 +202,7 @@ def execute_query(query: str) -> str:
     Executes a query to retrieve weather data for a specified location. The query
     may include a city and state separated by a comma or space. If the state is
     not specified, it defaults to "CO". The method sanitizes the input, retrieves
-    geographical coordinates, and fetches associated weather data. If any step
-    fails, an appropriate error message is returned.
+    geographical coordinates, and fetches associated weather data.
 
     :param query: A string representing the location query that includes the city
                   and optionally the state, separated by a comma or space.
@@ -204,10 +210,23 @@ def execute_query(query: str) -> str:
     :return: A string representing the retrieved weather data or an error message
              if the data could not be obtained.
     :rtype: str
+    :raises ToolException: If a location lookup or weather request fails.
     """
+    try:
+        return _lookup_weather(query)
+    except requests.exceptions.RequestException as exc:
+        # Request exceptions can include the URL and its appid query parameter.
+        LOGGER.error("OpenWeatherMap request failed (%s)", type(exc).__name__)
+        raise ToolException(
+            "Could not retrieve weather data from OpenWeatherMap."
+        ) from None
+
+
+def _lookup_weather(query: str) -> str:
+    """Resolve the location and fetch its current weather."""
     # Detect if the query is a ZIP code (5-digit numeric)
     if query.isdigit() and len(query) == 5:
-        lat, lon = get_geocode_from_zip(query)
+        lat, lon = get_geocode_from_zip(query, raise_on_error=True)
     else:
         # Assume it's a city/state input, split the query into city and state if a comma or space is present
         if "," in query:
@@ -263,5 +282,6 @@ def init_weather_api_tool(name, description, middleware=None) -> Tool:
         name=name,
         func=execute_query,
         description=description,
+        handle_tool_error=True,
         middleware=middleware or [],
     )
