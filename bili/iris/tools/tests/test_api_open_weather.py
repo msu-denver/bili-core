@@ -94,14 +94,19 @@ class TestGetGeocodeFromZip:
         assert "geo/1.0/zip?zip=80202,US" in called_url
         assert "appid=zk" in called_url
 
-    @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "zk"}, clear=False)
+    @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "zip-test-key"}, clear=False)
     @patch("bili.iris.tools.api_open_weather.requests.get")
-    def test_returns_none_pair_on_request_exception(self, mock_get):
-        # Unlike get_geocode, the ZIP variant swallows the error and
-        # returns (None, None) rather than re-raising.
-        mock_get.side_effect = requests.exceptions.RequestException("oops")
+    def test_returns_none_pair_on_request_exception(
+        self, mock_get: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        mock_get.side_effect = requests.exceptions.Timeout(
+            "https://example.invalid/?appid=zip-test-key"
+        )
 
         assert get_geocode_from_zip("80202") == (None, None)
+        assert "OpenWeatherMap ZIP lookup failed (Timeout)" in caplog.messages
+        assert "appid=" not in caplog.text
+        assert "zip-test-key" not in caplog.text
 
 
 class TestGetWeather:
@@ -133,17 +138,17 @@ class TestGetWeather:
 class TestExecuteQuery:
     """Verify the query-dispatch and error-message paths."""
 
-    @patch("bili.iris.tools.api_open_weather.get_weather")
-    @patch("bili.iris.tools.api_open_weather.get_geocode_from_zip")
-    def test_zip_code_path(self, mock_zip, mock_weather):
-        mock_zip.return_value = (40.0, -105.0)
-        mock_weather.return_value = {"main": "Clouds"}
+    @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "test-key"})
+    @patch("bili.iris.tools.api_open_weather.requests.get")
+    def test_zip_code_path(self, mock_get: MagicMock) -> None:
+        location, weather = MagicMock(), MagicMock()
+        location.json.return_value = {"lat": 40.0, "lon": -105.0}
+        weather.json.return_value = {"main": "Clouds"}
+        mock_get.side_effect = [location, weather]
 
-        result = execute_query("80202")
-
-        mock_zip.assert_called_once_with("80202")
-        mock_weather.assert_called_once_with(40.0, -105.0)
-        assert result == "{'main': 'Clouds'}"
+        assert execute_query("80202") == "{'main': 'Clouds'}"
+        assert "zip=80202,US" in mock_get.call_args_list[0].args[0]
+        assert "lat=40.0&lon=-105.0" in mock_get.call_args_list[1].args[0]
 
     @patch("bili.iris.tools.api_open_weather.get_weather")
     @patch("bili.iris.tools.api_open_weather.get_geocode")
@@ -195,16 +200,16 @@ class TestExecuteQuery:
 class TestInitWeatherApiTool:
     """Verify tool construction and missing-key guard."""
 
-    @pytest.mark.parametrize("stage", ["geocode", "weather"])
-    @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "example"}, clear=False)
+    @pytest.mark.parametrize("stage", ["geocode", "weather", "zip"])
+    @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "test-key"}, clear=False)
     @patch("bili.iris.tools.api_open_weather.requests.get")
     def test_request_failure_reaches_model_as_tool_error(
         self, mock_get: MagicMock, stage: str, caplog: pytest.LogCaptureFixture
     ) -> None:
         geocode = MagicMock()
         geocode.json.return_value = [{"lat": 39.7, "lon": -104.9}]
-        timeout = requests.exceptions.Timeout("https://example.invalid/?appid=example")
-        mock_get.side_effect = [timeout] if stage == "geocode" else [geocode, timeout]
+        timeout = requests.exceptions.Timeout("https://example.invalid/?appid=test-key")
+        mock_get.side_effect = [geocode, timeout] if stage == "weather" else [timeout]
         tool = init_weather_api_tool("ow", "Weather")
 
         result = tool.invoke(
@@ -212,14 +217,62 @@ class TestInitWeatherApiTool:
                 "type": "tool_call",
                 "id": "call-1",
                 "name": "ow",
-                "args": {"query": "Denver"},
+                "args": {"query": "80202" if stage == "zip" else "Denver"},
             }
         )
 
         assert result.tool_call_id == "call-1"
         assert result.status == "error"
         assert result.content == "Could not retrieve weather data from OpenWeatherMap."
+        assert "OpenWeatherMap request failed (Timeout)" in caplog.messages
         assert "appid=" not in caplog.text
+        assert "test-key" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "query, payload",
+        [
+            ("Denver", [{"lon": -104.9}]),
+            ("Denver", {"error": "unexpected"}),
+            ("80202", []),
+            ("80202", {"lat": 39.7, "lon": None}),
+        ],
+    )
+    @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "test-key"})
+    @patch("bili.iris.tools.api_open_weather.requests.get")
+    def test_malformed_geocode_stops_before_weather_request(
+        self, mock_get: MagicMock, query: str, payload: object
+    ) -> None:
+        mock_get.return_value.json.return_value = payload
+        tool = init_weather_api_tool("ow", "Weather")
+
+        result = tool.invoke(
+            {"type": "tool_call", "id": "c1", "name": "ow", "args": {"query": query}}
+        )
+
+        assert result.tool_call_id == "c1"
+        assert result.status == "error"
+        assert "OpenWeatherMap" in result.content
+        mock_get.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "status, expected",
+        [
+            (404, "Could not find the location."),
+            (503, "Could not retrieve weather data from OpenWeatherMap."),
+        ],
+    )
+    @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "test-key"})
+    @patch("bili.iris.tools.api_open_weather.requests.get")
+    def test_unknown_zip_and_unavailable_service_are_distinct(
+        self, mock_get: MagicMock, status: int, expected: str
+    ) -> None:
+        response = requests.Response()
+        response.status_code = status
+        mock_get.return_value = response
+        tool = init_weather_api_tool("ow", "Weather")
+
+        assert tool.invoke("80202") == expected
+        mock_get.assert_called_once()
 
     @patch.dict("os.environ", {"OPENWEATHERMAP_API_KEY": "x"}, clear=False)
     def test_builds_tool(self):

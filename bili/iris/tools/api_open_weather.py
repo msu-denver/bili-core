@@ -78,6 +78,15 @@ def sanitize_input(input_str):
     return urllib.parse.quote(sanitized)  # URL-encode the cleaned string
 
 
+def _coordinates(location: object) -> tuple[float, float]:
+    """Validate one location before using its coordinates in the weather URL."""
+    if not isinstance(location, dict) or not all(
+        type(location.get(key)) in (int, float) for key in ("lat", "lon")
+    ):
+        raise ToolException("OpenWeatherMap returned invalid coordinates.")
+    return location["lat"], location["lon"]
+
+
 def get_geocode(city_name, state_code="CO", country_code="US"):
     """
     Retrieve the geocode (latitude and longitude) for a given city, state, and country.
@@ -101,6 +110,7 @@ def get_geocode(city_name, state_code="CO", country_code="US"):
         no location is found, returns (None, None).
     :rtype: tuple[float, float] | tuple[None, None]
     :raises requests.exceptions.RequestException: If any error occurs during the API request.
+    :raises ToolException: If the response has an unexpected shape.
     """
     api_key = os.environ["OPENWEATHERMAP_API_KEY"]
 
@@ -117,12 +127,16 @@ def get_geocode(city_name, state_code="CO", country_code="US"):
     response = requests.get(url, timeout=10)
     response.raise_for_status()
     data = response.json()
-    if data:
-        return data[0]["lat"], data[0]["lon"]
-    return None, None
+    if not isinstance(data, list):
+        raise ToolException("OpenWeatherMap returned an invalid list of locations.")
+    if not data:
+        return None, None
+    return _coordinates(data[0])
 
 
-def get_geocode_from_zip(zip_code, country_code="US"):
+def get_geocode_from_zip(
+    zip_code: str, country_code: str = "US", *, raise_on_error: bool = False
+) -> tuple[float, float] | tuple[None, None]:
     """
     Retrieves the geocode (latitude and longitude) for a given zip code.
 
@@ -133,7 +147,9 @@ def get_geocode_from_zip(zip_code, country_code="US"):
     :type zip_code: str
     :param country_code: Country code (defaults to 'US').
     :type country_code: str, optional
-    :return: Tuple containing (latitude, longitude), or (None, None) if an error occurs.
+    :param raise_on_error: Propagate service failures to the weather tool. Direct
+        callers keep the original (None, None) fallback by default.
+    :return: Coordinates, or (None, None) for an unknown ZIP code.
     :rtype: tuple[float, float] | tuple[None, None]
     """
     api_key = os.environ["OPENWEATHERMAP_API_KEY"]
@@ -146,12 +162,14 @@ def get_geocode_from_zip(zip_code, country_code="US"):
 
     try:
         response = requests.get(url, timeout=10)
+        if response.status_code == 404:
+            return None, None
         response.raise_for_status()
-        data = response.json()
-
-        return data.get("lat"), data.get("lon")
-    except requests.exceptions.RequestException as e:
-        LOGGER.error("OpenWeatherMap ZIP lookup failed (%s)", type(e).__name__)
+        return _coordinates(response.json())
+    except (requests.exceptions.RequestException, ToolException) as exc:
+        if raise_on_error:
+            raise
+        LOGGER.error("OpenWeatherMap ZIP lookup failed (%s)", type(exc).__name__)
         return None, None
 
 
@@ -192,7 +210,7 @@ def execute_query(query: str) -> str:
     :return: A string representing the retrieved weather data or an error message
              if the data could not be obtained.
     :rtype: str
-    :raises ToolException: If the city lookup or weather request fails.
+    :raises ToolException: If a location lookup or weather request fails.
     """
     try:
         return _lookup_weather(query)
@@ -208,7 +226,7 @@ def _lookup_weather(query: str) -> str:
     """Resolve the location and fetch its current weather."""
     # Detect if the query is a ZIP code (5-digit numeric)
     if query.isdigit() and len(query) == 5:
-        lat, lon = get_geocode_from_zip(query)
+        lat, lon = get_geocode_from_zip(query, raise_on_error=True)
     else:
         # Assume it's a city/state input, split the query into city and state if a comma or space is present
         if "," in query:
