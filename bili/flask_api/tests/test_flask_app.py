@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from flask import Flask, g, jsonify, make_response, request
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph import MessagesState, StateGraph
 
@@ -24,6 +25,7 @@ from bili.flask_api.flask_utils import (
     handle_agent_prompt_stream,
     set_token_cookies,
 )
+from bili.iris.loaders.langchain_loader import build_agent_graph
 
 _TEST_EMAIL = "testuser@example.com"
 _TEST_PASSWORD = "SecurePass123!"
@@ -899,6 +901,41 @@ class TestRealFlaskAppRoutes:
             'event: token\ndata: {"content": "Hello from Nova"}\n\n'
             "event: done\ndata: {}\n\n"
         )
+
+    @pytest.mark.parametrize("disable_streaming", [True, False])
+    def test_nova_stream_keeps_summary_in_memory(self, disable_streaming: bool) -> None:
+        """A long chat stores its summary without appending it to the answer."""
+        agent = build_agent_graph(
+            node_kwargs={
+                "llm_model": FakeListChatModel(
+                    responses=["Hello"], disable_streaming=True
+                ),
+                "summarize_llm_model": FakeListChatModel(
+                    responses=["Internal summary"], disable_streaming=disable_streaming
+                ),
+                "tools": None,
+                "persona": "Be brief.",
+                "memory_strategy": "summarize",
+                "memory_limit_type": "message_count",
+                "k": 15,
+            }
+        )
+        mod = self._reload_with_mocks(self._make_auth_manager(), agent)
+        client = mod.app.test_client()
+        # Eight turns exceed the Flask app's 15-message limit.
+        for turn in range(8):
+            response = client.post(
+                "/nova_stream",
+                headers={"Authorization": "Bearer any-token"},
+                json={"prompt": f"Turn {turn}"},
+            )
+            assert response.status_code == 200
+            assert response.get_data(as_text=True) == (
+                'event: token\ndata: {"content": "Hello"}\n\n'
+                "event: done\ndata: {}\n\n"
+            )
+        state = agent.get_state({"configurable": {"thread_id": _TEST_EMAIL}})
+        assert state.values["summary"] == "Internal summary"
 
     def test_nova_stream_missing_body_returns_400(self):
         """The /nova_stream route returns 400 when the parsed body is empty."""

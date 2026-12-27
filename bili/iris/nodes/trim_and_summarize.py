@@ -51,6 +51,7 @@ from langchain_core.messages import (
     SystemMessage,
     trim_messages,
 )
+from langgraph.constants import TAG_NOSTREAM
 
 from bili.iris.graph_builder.classes.node import Node
 from bili.iris.multimodal import message_text
@@ -266,7 +267,10 @@ def build_trim_and_summarize_node(
                         conversation_text=conversation_text,
                     )
                     try:
-                        new_summary = summarize_llm_model.invoke(prompt).content.strip()
+                        # This is checkpoint state, not part of the assistant reply.
+                        new_summary = summarize_llm_model.invoke(
+                            prompt, config={"tags": [TAG_NOSTREAM]}
+                        ).content.strip()
                         LOGGER.trace(
                             f"New previous conversation summary: {new_summary}"
                         )

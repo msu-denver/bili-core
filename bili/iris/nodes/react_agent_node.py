@@ -111,6 +111,7 @@ from typing import Type
 from langchain.agents import AgentState, create_agent
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import Tool
+from langgraph.constants import TAG_NOSTREAM
 
 from bili.iris.graph_builder.classes.node import Node
 from bili.iris.multimodal import message_has_non_text_parts
@@ -354,7 +355,11 @@ def _build_prompted_react_loop(
         else:
             messages.insert(0, SystemMessage(content=tool_preamble))
 
-        llm_config = state.get("llm_config", {})
+        # Only the parsed answer should reach the graph's messages stream.
+        llm_config = dict(state.get("llm_config") or {})
+        tags = llm_config.get("tags") or []
+        if TAG_NOSTREAM not in tags:
+            llm_config["tags"] = [*tags, TAG_NOSTREAM]
         consecutive_parse_failures = 0
         last_response_text = ""
 
