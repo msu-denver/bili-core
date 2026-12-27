@@ -18,8 +18,11 @@ Tests the ReAct agent node builder:
 
 from unittest.mock import MagicMock, patch
 
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.graph import MessagesState, StateGraph
 
+from bili.iris.loaders.streaming_utils import stream_agent
 from bili.iris.nodes.react_agent_node import (
     _build_prompted_react_loop,
     _extract_json_object,
@@ -407,6 +410,22 @@ class TestPromptedReactLoop:
         add_tool.invoke.assert_called_once_with({"a": 1, "b": 2})
         assert mock_llm.invoke.call_count == 2
 
+    def test_stream_emits_only_the_parsed_answer(self) -> None:
+        """The model's working text stays inside the loop."""
+        model = FakeListChatModel(
+            responses=[
+                'Thought: Add.\nAction: add\nAction Input: {"a": 1, "b": 2}',
+                "Thought: Done.\nFinal Answer: 3",
+            ]
+        )
+        add = _make_tool("add", return_value="3")
+        graph = StateGraph(MessagesState)
+        graph.add_node("react", _build_prompted_react_loop(model, [add]))
+        graph.set_entry_point("react")
+
+        assert list(stream_agent(graph.compile(), "What is 1 + 2?")) == ["3"]
+        add.invoke.assert_called_once_with({"a": 1, "b": 2})
+
     # -- 2. Multi-step tool calls ---------------------------------------------
 
     def test_multi_step_tool_calls(self):
@@ -560,7 +579,7 @@ class TestPromptedReactLoop:
     def test_llm_config_forwarded_each_iteration(self):
         """llm_config from state is passed to every model.invoke() call."""
         tool = _make_tool("t", return_value="x")
-        config = {"thinking_config": {"budget": 500}}
+        config = {"thinking_config": {"budget": 500}, "tags": ["existing"]}
 
         mock_llm = MagicMock()
         mock_llm.invoke.side_effect = [
@@ -576,7 +595,8 @@ class TestPromptedReactLoop:
         loop(state)
 
         for c in mock_llm.invoke.call_args_list:
-            assert c.kwargs["config"] is config
+            assert c.kwargs["config"] == {**config, "tags": ["existing", "nostream"]}
+        assert config["tags"] == ["existing"]
 
     # -- 10. Tool preamble injected into existing system message --------------
 

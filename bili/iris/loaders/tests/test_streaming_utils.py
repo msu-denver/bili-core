@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 
 import pytest
-from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
 from bili.iris.loaders.streaming_utils import (
     _build_config,
@@ -84,6 +84,21 @@ class TestExtractToken:
         chunk = AIMessageChunk(content="hello")
         token = _extract_token((chunk,))
         assert token == "hello"
+
+    def test_extracts_only_text_from_structured_chunk(self) -> None:
+        """Keep text alongside non-text blocks without streaming tool arguments."""
+        chunk = AIMessageChunk(
+            content=[
+                {"type": "text", "text": "Checking"},
+                {"type": "tool_use", "name": "lookup", "input": {"id": 1}},
+            ]
+        )
+        assert _extract_token((chunk, {})) == "Checking"
+
+    def test_skips_non_text_reply(self) -> None:
+        """A whole message with only a tool request has no display text."""
+        reply = AIMessage(content=[{"type": "tool_use", "name": "lookup", "input": {}}])
+        assert _extract_token((reply, {})) is None
 
     def test_returns_none_for_non_ai_chunk_tuple(self):
         """Verify None is returned for non-AI message tuples."""
