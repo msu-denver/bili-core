@@ -45,10 +45,11 @@ def test_program_is_resolved_when_called(tmp_path, monkeypatch):
     trusted.mkdir()
     monkeypatch.setenv("PATH", str(trusted))
     llm = CliProvider().load(command=["sample-tool"])
+    messages = [HumanMessage(content="prompt")]
     with pytest.raises(FileNotFoundError):
-        llm._run_subprocess("prompt")
+        llm.invoke(messages)
     _script(trusted / "sample-tool", "installed")
-    assert llm._run_subprocess("prompt") == "installed"
+    assert llm.invoke(messages).content == "installed"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixture")
