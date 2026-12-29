@@ -35,6 +35,8 @@ from langchain.agents.middleware.types import (  # pylint: disable=import-error
 )
 from langchain_core.messages import SystemMessage
 
+from bili.iris.nodes.inject_current_datetime import split_injected_datetime
+
 
 def _cache_point() -> dict:
     """Return Bedrock's cache-point content block.
@@ -50,7 +52,7 @@ def _cache_point() -> dict:
 
 
 def _system_content_with_cache_point(content: Any) -> Optional[List[Any]]:
-    """Return *content* as a Bedrock content-block list ending in a cache point.
+    """Place a Bedrock cache point after the stable system content.
 
     Returns ``None`` (meaning "no change") when the content is empty or already
     carries a cache point, which keeps the transform idempotent.
@@ -58,15 +60,14 @@ def _system_content_with_cache_point(content: Any) -> Optional[List[Any]]:
     :param content: A system message's content (a plain string or a block list).
     :returns: The new content list, or ``None`` to leave the request unchanged.
     """
-    cache_point = _cache_point()
+    if not content:
+        return None
     if isinstance(content, str):
-        if not content:
-            return None
-        return [{"type": "text", "text": content}, cache_point]
+        return [{"type": "text", "text": content}, _cache_point()]
     if isinstance(content, list):
         if any(isinstance(block, dict) and "cachePoint" in block for block in content):
             return None  # already cache-pointed; do not stack a second one
-        return [*content, cache_point]
+        return [*content, _cache_point()]
     return None
 
 
@@ -95,9 +96,12 @@ def _request_with_system_cache_point(request: ModelRequest) -> Optional[ModelReq
     # Shape 2: a leading SystemMessage in the messages (the AETHER agent node).
     messages = request.messages
     if messages and isinstance(messages[0], SystemMessage):
-        new_content = _system_content_with_cache_point(messages[0].content)
+        stable, timestamp = split_injected_datetime(messages[0])
+        new_content = _system_content_with_cache_point(stable)
         if new_content is None:
             return None
+        if timestamp:
+            new_content.append({"type": "text", "text": timestamp})
         cached_system = messages[0].model_copy(update={"content": new_content})
         return request.override(messages=[cached_system, *messages[1:]])
 
