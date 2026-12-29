@@ -18,6 +18,18 @@ def _script(path, output):
     path.chmod(0o755)
 
 
+def _windows_file_probe(*files):
+    """Record Windows candidate checks against case-insensitive file names."""
+    seen = []
+    existing = {file.lower() for file in files}
+
+    def is_file(candidate):
+        seen.append(candidate)
+        return candidate.lower() in existing
+
+    return seen, is_file
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX executable fixture")
 def test_bare_command_uses_only_absolute_path_entries(tmp_path, monkeypatch):
     """Working directories and relative PATH entries cannot supply a CLI."""
@@ -121,7 +133,7 @@ def test_present_primary_does_not_resolve_missing_fallback(tmp_path, monkeypatch
     assert chain.invoke([HumanMessage(content="prompt")]).content == "first"
 
 
-@pytest.mark.parametrize("extension", [".EXE", ".BAT", ".CMD", ".COM"])
+@pytest.mark.parametrize("extension", [".EXE", ".COM"])
 def test_windows_pathext_stand_in_skips_unsafe_entries(extension):
     """Windows lookup uses absolute folders and the PATHEXT candidates."""
     good = ntpath.join(r"C:\good", "sample-tool" + extension)
@@ -141,6 +153,97 @@ def test_windows_pathext_stand_in_skips_unsafe_entries(extension):
     assert all(
         candidate.startswith(("C:\\missing\\", "C:\\good\\")) for candidate in seen
     )
+
+
+@pytest.mark.parametrize("extension", [".bat", ".cmd", ".CMD"])
+def test_windows_batch_only_is_refused(extension):
+    """A bare name cannot start a batch file, regardless of extension case."""
+    batch = ntpath.join(r"C:\tools", "sample-tool" + extension)
+    seen, is_file = _windows_file_probe(batch)
+    env = {"PATH": r"C:\tools", "PATHEXT": ".EXE;.BAT;.CMD;.COM"}
+    with patch("bili.iris.providers.cli_program.os.path.isfile", side_effect=is_file):
+        with pytest.raises(FileNotFoundError) as exc:
+            resolve_cli_program("sample-tool", env, windows=True)
+    assert seen
+    assert exc.value.filename == "sample-tool"
+    assert "batch file" in str(exc.value)
+    assert "prompt" in str(exc.value)
+    assert "command shell" in str(exc.value)
+    assert ".exe or an explicit path" in str(exc.value)
+
+
+def test_windows_executable_after_batch_is_selected():
+    """A batch file in an earlier PATH folder does not hide an executable."""
+    batch = ntpath.join(r"C:\early", "sample-tool.CMD")
+    executable = ntpath.join(r"C:\later", "sample-tool.EXE")
+    seen, is_file = _windows_file_probe(batch, executable)
+    env = {"PATH": r"C:\early;C:\later", "PATHEXT": ".CMD;.EXE"}
+    with patch("bili.iris.providers.cli_program.os.path.isfile", side_effect=is_file):
+        assert resolve_cli_program("sample-tool", env, windows=True) == executable
+    assert batch in seen
+
+
+def test_windows_dotted_name_gets_executable_suffix():
+    """A version dot is not a Windows executable extension."""
+    executable = ntpath.join(r"C:\tools", "python3.11.EXE")
+    seen, is_file = _windows_file_probe(executable)
+    env = {"PATH": r"C:\tools", "PATHEXT": ".EXE;.COM"}
+    with patch("bili.iris.providers.cli_program.os.path.isfile", side_effect=is_file):
+        assert resolve_cli_program("python3.11", env, windows=True) == executable
+    assert executable in seen
+
+
+def test_windows_bare_batch_extension_is_refused():
+    """Naming the batch extension does not make a bare path explicit."""
+    batch = ntpath.join(r"C:\tools", "sample-tool.cmd")
+    env = {"PATH": r"C:\tools", "PATHEXT": ".EXE;.CMD"}
+    _, is_file = _windows_file_probe(batch)
+    with patch(
+        "bili.iris.providers.cli_program.os.path.isfile",
+        side_effect=is_file,
+    ):
+        with pytest.raises(FileNotFoundError, match="batch file"):
+            resolve_cli_program("sample-tool.cmd", env, windows=True)
+
+
+def test_windows_batch_suffix_can_name_an_executable():
+    """A dotted bare name can still find its executable suffix."""
+    batch = ntpath.join(r"C:\tools", "sample-tool.cmd")
+    executable = ntpath.join(r"C:\tools", "sample-tool.cmd.EXE")
+    _, is_file = _windows_file_probe(batch, executable)
+    env = {"PATH": r"C:\tools", "PATHEXT": ".CMD;.EXE"}
+    with patch("bili.iris.providers.cli_program.os.path.isfile", side_effect=is_file):
+        assert resolve_cli_program("sample-tool.cmd", env, windows=True) == executable
+
+
+def test_direct_invoke_propagates_batch_refusal(monkeypatch):
+    """A CLI caller receives the resolver's FileNotFoundError unchanged."""
+    executable = ntpath.join(r"C:\tools", "sample-tool.CMD")
+    monkeypatch.setenv("PATH", r"C:\tools")
+    monkeypatch.setenv("PATHEXT", ".CMD")
+    resolver = resolve_cli_program
+    seen, is_file = _windows_file_probe(executable)
+    with (
+        patch(
+            "bili.iris.providers.cli_program.os.path.isfile",
+            side_effect=is_file,
+        ),
+        patch(
+            "bili.iris.providers.cli_provider.resolve_cli_program",
+            side_effect=lambda program, env: resolver(program, env, windows=True),
+        ),
+        patch("bili.iris.providers.cli_provider.subprocess.run") as run,
+    ):
+        with pytest.raises(FileNotFoundError) as expected:
+            resolver("sample-tool", os.environ, windows=True)
+        previous_checks = len(seen)
+        with pytest.raises(FileNotFoundError) as exc:
+            CliProvider().load(command=["sample-tool"]).invoke(
+                [HumanMessage(content="a & b")]
+            )
+    run.assert_not_called()
+    assert len(seen) > previous_checks
+    assert str(exc.value) == str(expected.value)
 
 
 def test_windows_explicit_path_and_missing_program():

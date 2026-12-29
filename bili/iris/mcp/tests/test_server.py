@@ -20,6 +20,7 @@ All tests run without a real MCP server or CLI binary.  Network I/O is mocked.
 import asyncio
 import inspect
 import json
+import ntpath
 import socket
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -846,6 +847,52 @@ class TestBuildMcpNode:
         _, mock_popen, _ = self._run_node_with_mocks()
         called_cmd = mock_popen.call_args[0][0]
         assert called_cmd == ["/mock/claude", "-p", "--mcp-config", "/tmp/x.json"]
+
+    def test_batch_refusal_reaches_node_caller(self, monkeypatch):
+        """The MCP path preserves the resolver's batch-file refusal."""
+        from bili.iris.providers.cli_program import resolve_cli_program
+
+        batch = ntpath.join(r"C:\tools", "claude.CMD")
+        monkeypatch.setenv("PATH", r"C:\tools")
+        monkeypatch.setenv("PATHEXT", ".CMD")
+        llm = self._make_cli_llm()
+        injector = self._make_injector()
+        mock_handle = EphemeralMcpHandle("http://127.0.0.1:9001/mcp", "tok", "srv")
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = mock_handle
+        mock_ctx.__exit__.return_value = False
+        seen = []
+
+        def is_file(candidate):
+            seen.append(candidate)
+            return candidate == batch
+
+        with (
+            patch("bili.iris.mcp.server.EphemeralMcpServer", return_value=mock_ctx),
+            patch("bili.iris.mcp.server.subprocess.Popen") as popen,
+            patch(
+                "bili.iris.providers.cli_program.os.path.isfile", side_effect=is_file
+            ),
+            patch(
+                "bili.iris.providers.cli_program.resolve_cli_program",
+                side_effect=lambda program, env: resolve_cli_program(
+                    program, env, windows=True
+                ),
+            ),
+        ):
+            with pytest.raises(FileNotFoundError) as expected:
+                resolve_cli_program(
+                    "claude", {"PATH": r"C:\tools", "PATHEXT": ".CMD"}, windows=True
+                )
+            previous_checks = len(seen)
+            node = build_mcp_node(
+                llm_model=llm, tools=[_make_plain_tool()], injector=injector
+            )
+            with pytest.raises(FileNotFoundError) as exc:
+                node(self._make_state("a & b"))
+        assert len(seen) > previous_checks
+        popen.assert_not_called()
+        assert str(exc.value) == str(expected.value)
 
     def test_the_spawned_process_is_authorized(self):
         """The node must grant the server the PID it just spawned.
