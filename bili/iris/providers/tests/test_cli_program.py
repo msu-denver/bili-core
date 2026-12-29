@@ -168,7 +168,18 @@ def test_windows_batch_only_is_refused(extension):
     assert "batch file" in str(exc.value)
     assert "prompt" in str(exc.value)
     assert "command shell" in str(exc.value)
-    assert ".exe or an explicit path" in str(exc.value)
+    assert "tool's .exe" in str(exc.value)
+    assert "same risk" in str(exc.value)
+
+
+def test_windows_extensionless_file_is_simply_not_found():
+    """A file without an extension is not a program, nor a batch file."""
+    seen, is_file = _windows_file_probe(ntpath.join(r"C:\tools", "sample-tool"))
+    with patch("bili.iris.providers.cli_program.os.path.isfile", is_file):
+        with pytest.raises(FileNotFoundError) as exc:
+            resolve_cli_program("sample-tool", {"PATH": r"C:\tools"}, windows=True)
+    assert seen
+    assert "batch file" not in str(exc.value)
 
 
 def test_windows_executable_after_batch_is_selected():

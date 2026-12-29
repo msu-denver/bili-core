@@ -1081,15 +1081,15 @@ class TestInvokeEndToEnd:
         ) as mock_run:
             llm.invoke([_human("question")])
         positional_cmd = mock_run.call_args.args[0]
-        assert positional_cmd == [
-            os.path.join(os.path.dirname(positional_cmd[0]), "echo"),
+        assert os.path.isabs(positional_cmd[0])
+        assert os.path.basename(positional_cmd[0]) == "echo"
+        assert positional_cmd[1:] == [
             "--model",
             "gpt-5",
             "--effort",
             "high",
             "question",
         ]
-        assert os.path.isabs(positional_cmd[0])
 
 
 # ---------------------------------------------------------------------------

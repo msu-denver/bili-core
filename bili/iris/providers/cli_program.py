@@ -13,6 +13,8 @@ def resolve_cli_program(
 
     Paths containing a folder are explicit and pass through unchanged, except
     Windows drive-relative paths, which depend on a drive's current folder.
+    That includes an explicit batch file, whose arguments Windows hands to the
+    command shell, so a caller must not name one for a prompt it does not trust.
     Windows lookup tries ``.exe`` and then ``.com`` unless the name already
     ends in one of those suffixes. A bare name that finds only a batch file
     raises ``FileNotFoundError``:
@@ -35,7 +37,7 @@ def resolve_cli_program(
         else:
             executable_names = [program + ".exe", program + ".com"]
         batch_names = [program + ".bat", program + ".cmd"]
-        if program not in (".", "..") and suffix not in (".exe", ".com"):
+        if suffix in (".bat", ".cmd"):
             batch_names.insert(0, program)
     else:
         executable_names = [program]
@@ -58,8 +60,8 @@ def resolve_cli_program(
         raise FileNotFoundError(
             errno.ENOENT,
             "A batch file of that name was found but is not started because the "
-            "prompt would pass through the command shell; use the tool's .exe "
-            "or an explicit path",
+            "prompt would pass through the command shell; install or name the "
+            "tool's .exe. A full path to the batch file has the same risk",
             program,
         )
     raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), program)
