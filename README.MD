@@ -28,6 +28,8 @@ IRIS bridges users to LLMs, tools, and data sources. It provides a node-based wo
 
 - **API providers:** AWS Bedrock, Google Vertex AI, Azure OpenAI, OpenAI, Anthropic (direct), Mistral AI, Cohere, Google Generative AI, DeepSeek, xAI (Grok), Groq
 - **CLI providers:** Claude Code CLI, OpenAI Codex CLI, Google Gemini CLI (subprocess, `tool_strategy="mcp"`), plus a generic CLI subprocess provider for any text-in/text-out LLM tool
+
+CLI providers resolve a bare program name when each call starts, using only absolute directories in `PATH`. A command that includes a directory remains an explicit path, and Windows lookup uses `PATHEXT` to find installed `.exe`, `.bat`, and `.cmd` tools.
 - **Local providers:** llama.cpp (GGUF models), HuggingFace (GPTQ/transformers), Ollama (local daemon over HTTP, native tool calling for tool-capable models)
 - **Fallback engine:** `FallbackLLM` chains multiple providers so a transient error on the primary silently retries the next in the list
 - **Multimodal input:** build a message that carries an image content part with `bili.iris.multimodal` (`build_human_message`, `image_part`, `image_part_from_path`) and hand it to any entry point that takes message content: the IRIS streaming helpers, an AETHER run's `messages`, a HITL resume, or an operator steer. Each catalog entry declares `input_modalities` (`text` / `image` / `audio`), so `load_model(..., required_input_modalities=["image"])` refuses a model cataloged as text-only at selection instead of failing opaquely at the provider call, and `models_supporting_input_modality("image")` answers the routing direction. Text-only transports (the CLI subprocess providers) refuse an image part by name rather than stringifying it away

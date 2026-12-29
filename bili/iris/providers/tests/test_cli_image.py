@@ -57,6 +57,17 @@ from bili.iris.providers.modality import (
 # Helpers
 # ---------------------------------------------------------------------------
 
+
+@pytest.fixture(autouse=True)
+def _preserve_mocked_command_names():
+    """Image tests inspect argv shape without requiring the mocked CLI."""
+    with patch(
+        "bili.iris.providers.cli_provider.resolve_cli_program",
+        side_effect=lambda program, _env: program,
+    ):
+        yield
+
+
 #: A real 1x1 PNG, so a test that writes it produces a file a tool would
 #: actually recognise rather than arbitrary bytes with a .png suffix.
 PNG_BYTES = base64.b64decode(

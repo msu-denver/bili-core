@@ -797,8 +797,6 @@ class TestBuildMcpNode:
         )
         injector = injector or self._make_injector(extra_env=extra_env, cwd=cwd)
 
-        node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
-
         mock_handle = EphemeralMcpHandle(
             server_url="http://127.0.0.1:9001/mcp",
             token="tok",
@@ -814,7 +812,12 @@ class TestBuildMcpNode:
             patch(
                 "bili.iris.mcp.server.subprocess.Popen", return_value=mock_proc
             ) as mock_popen,
+            patch(
+                "bili.iris.providers.cli_program.resolve_cli_program",
+                return_value="/mock/claude",
+            ),
         ):
+            node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
             mock_ctx = MagicMock()
             mock_ctx.__enter__ = MagicMock(return_value=mock_handle)
             mock_ctx.__exit__ = MagicMock(return_value=False)
@@ -842,7 +845,7 @@ class TestBuildMcpNode:
     def test_subprocess_called_with_augmented_command(self):
         _, mock_popen, _ = self._run_node_with_mocks()
         called_cmd = mock_popen.call_args[0][0]
-        assert called_cmd == ["claude", "-p", "--mcp-config", "/tmp/x.json"]
+        assert called_cmd == ["/mock/claude", "-p", "--mcp-config", "/tmp/x.json"]
 
     def test_the_spawned_process_is_authorized(self):
         """The node must grant the server the PID it just spawned.
@@ -1057,7 +1060,7 @@ class TestBuildMcpNode:
         )
         called_cmd = mock_popen.call_args[0][0]
         assert called_cmd == [
-            "claude",
+            "/mock/claude",
             "-p",
             "--model",
             "claude-sonnet-5",

@@ -1019,7 +1019,13 @@ class TestInvokeEndToEnd:
             json_path="message",
         )
         stdout = json.dumps({"message": "the answer is 4"})
-        with patch("subprocess.run", return_value=_make_completed_proc(stdout)):
+        with (
+            patch("subprocess.run", return_value=_make_completed_proc(stdout)),
+            patch(
+                "bili.iris.providers.cli_provider.resolve_cli_program",
+                return_value="/mock/my-cli",
+            ),
+        ):
             response = llm.invoke([_human("what is 2+2")])
         assert response.content == "the answer is 4"
 
@@ -1076,13 +1082,14 @@ class TestInvokeEndToEnd:
             llm.invoke([_human("question")])
         positional_cmd = mock_run.call_args.args[0]
         assert positional_cmd == [
-            "echo",
+            os.path.join(os.path.dirname(positional_cmd[0]), "echo"),
             "--model",
             "gpt-5",
             "--effort",
             "high",
             "question",
         ]
+        assert os.path.isabs(positional_cmd[0])
 
 
 # ---------------------------------------------------------------------------
