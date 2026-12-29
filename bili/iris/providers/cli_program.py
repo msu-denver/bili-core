@@ -11,9 +11,11 @@ def resolve_cli_program(
 ) -> str:
     """Resolve a bare program from absolute PATH directories at call time.
 
-    Paths containing a folder are explicit and pass through unchanged. Windows
-    lookup selects only ``.exe`` and ``.com`` files from PATHEXT. A bare name
-    that finds only a ``.cmd`` or ``.bat`` file raises ``FileNotFoundError``:
+    Paths containing a folder are explicit and pass through unchanged, except
+    Windows drive-relative paths, which depend on a drive's current folder.
+    Windows lookup tries ``.exe`` and then ``.com`` unless the name already
+    ends in one of those suffixes. A bare name that finds only a batch file
+    raises ``FileNotFoundError``:
     starting it would pass prompt text through the command shell without
     argument escaping. An unresolved bare name raises ``FileNotFoundError``.
     An empty program passes through for the OS to reject.
@@ -21,37 +23,36 @@ def resolve_cli_program(
     if windows is None:
         windows = os.name == "nt"
     path = ntpath if windows else os.path
+    if windows and ntpath.splitdrive(program)[0] and not ntpath.isabs(program):
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), program)
     if not program or path.dirname(program):
         return program
 
     if windows:
         suffix = ntpath.splitext(program)[1].lower()
         if suffix in (".exe", ".com"):
-            names = [program]
+            executable_names = [program]
         else:
-            extensions = env.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
-            names = [
-                program + ext
-                for ext in extensions
-                if ext.lower() in (".exe", ".com", ".bat", ".cmd")
-            ]
-            if suffix in (".bat", ".cmd"):
-                names.insert(0, program)
+            executable_names = [program + ".exe", program + ".com"]
+        batch_names = [program + ".bat", program + ".cmd"]
+        if program not in (".", "..") and suffix not in (".exe", ".com"):
+            batch_names.insert(0, program)
     else:
-        names = [program]
+        executable_names = [program]
 
     batch_found = False
     for folder in env.get("PATH", "").split(";" if windows else os.pathsep):
         # A Windows root-relative path uses the process's current drive.
         if not path.isabs(folder) or (windows and not ntpath.splitdrive(folder)[0]):
             continue
-        for name in names:
+        for name in executable_names:
             candidate = path.join(folder, name)
             if os.path.isfile(candidate) and (windows or os.access(candidate, os.X_OK)):
-                if windows and ntpath.splitext(name)[1].lower() in (".bat", ".cmd"):
+                return candidate
+        if windows:
+            for name in batch_names:
+                if os.path.isfile(path.join(folder, name)):
                     batch_found = True
-                else:
-                    return candidate
 
     if batch_found:
         raise FileNotFoundError(
