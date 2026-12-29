@@ -153,3 +153,15 @@ def test_windows_explicit_path_and_missing_program():
         with pytest.raises(FileNotFoundError) as exc:
             resolve_cli_program("sample-tool", env, windows=True)
     assert exc.value.filename == "sample-tool"
+
+
+def test_windows_root_relative_path_entry_is_skipped():
+    """A root-relative folder still depends on the current drive."""
+    unsafe = ntpath.join(r"\unsafe", "sample-tool.EXE")
+    good = ntpath.join(r"C:\good", "sample-tool.EXE")
+    env = {"PATH": r"\unsafe;C:\good", "PATHEXT": ".EXE"}
+    with patch(
+        "bili.iris.providers.cli_program.os.path.isfile",
+        side_effect=lambda candidate: candidate in (unsafe, good),
+    ):
+        assert resolve_cli_program("sample-tool", env, windows=True) == good

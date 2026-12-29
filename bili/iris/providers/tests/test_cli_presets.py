@@ -36,19 +36,11 @@ from bili.iris.providers.cli_provider import CliLLM, CliLLMError, CliProvider
 from bili.iris.providers.preset_provider import CliPresetProvider
 from bili.iris.providers.registry import PROVIDER_REGISTRY
 
+pytestmark = pytest.mark.usefixtures("mock_cli_program_resolution")
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _preserve_mocked_command_names():
-    """Preset tests inspect configured argv without requiring the CLI."""
-    with patch(
-        "bili.iris.providers.cli_provider.resolve_cli_program",
-        side_effect=lambda program, _env: program,
-    ):
-        yield
 
 
 def _make_completed_proc(stdout: str = "", returncode: int = 0, stderr: str = ""):

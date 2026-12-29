@@ -30,7 +30,8 @@ def resolve_cli_program(
         names = [program]
 
     for folder in env.get("PATH", "").split(";" if windows else os.pathsep):
-        if not path.isabs(folder):
+        # A Windows root-relative path uses the process's current drive.
+        if not path.isabs(folder) or (windows and not ntpath.splitdrive(folder)[0]):
             continue
         for name in names:
             candidate = path.join(folder, name)
