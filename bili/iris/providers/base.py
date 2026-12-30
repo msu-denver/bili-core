@@ -21,7 +21,7 @@ constrained to that list.
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, ClassVar
 
 # ProviderRegistry uses these strings as keys.  The list is informational;
 # the registry itself is the authoritative source of which types are active.
@@ -96,6 +96,9 @@ class LLMProvider(ABC):
 
            register_provider("remote_my_api", MyProvider)
 
+    5. In AETHER, name it as ``AgentSpec(model_name="remote_my_api:<model>")``.
+       If its models cannot bind tools, set :attr:`tool_strategy`.
+
     Parameter signature
     -------------------
     Concrete overrides of :meth:`load` SHOULD declare explicit keyword
@@ -105,6 +108,13 @@ class LLMProvider(ABC):
     subclasses because the abstract signature intentionally uses only
     ``**kwargs`` as the lowest-common-denominator contract.
     """
+
+    #: How agents invoke tools on this provider's models: ``"native"``,
+    #: ``"facilitated"``, ``"mcp"`` or ``"none"``, as described in
+    #: :func:`bili.aether.compiler.llm_resolver.resolve_tool_strategy`.  Read
+    #: only for a provider ``LLM_MODELS`` does not list; a cataloged model's
+    #: strategy comes from its entry.
+    tool_strategy: ClassVar[str] = "native"
 
     @abstractmethod
     def load(self, **kwargs: Any) -> Any:
