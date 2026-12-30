@@ -53,6 +53,25 @@ from bili.utils.logging_utils import get_logger
 # Initialize logger for this module
 LOGGER = get_logger(__name__)
 
+# Keep the exact dynamic suffix available to prompt caches without parsing text.
+_DATETIME_SUFFIX_KEY = "bili_datetime_suffix"
+
+
+def split_injected_datetime(
+    message: SystemMessage,
+) -> tuple[str | list[str | dict], str | None]:
+    """Separate the time added by this node, leaving user-written text alone."""
+    content = message.content
+    suffix = message.additional_kwargs.get(_DATETIME_SUFFIX_KEY)
+    if isinstance(suffix, str) and suffix:
+        if isinstance(content, str) and content.endswith(suffix):
+            return content.removesuffix(suffix), suffix
+        if isinstance(content, list) and content[-1:] == [
+            {"type": "text", "text": suffix}
+        ]:
+            return content[:-1], suffix
+    return content, None
+
 
 def build_inject_current_date_time(**kwargs):
     """
@@ -107,11 +126,21 @@ def build_inject_current_date_time(**kwargs):
         current_time = datetime.now(timezone.utc)
         LOGGER.trace(f"Injecting current UTC datetime: {current_time}")
 
-        # Create updated system message with current datetime appended
+        # Preserve the input shape for providers that expect a plain string.
+        suffix = f" The current time in UTC is {current_time}"
+        content, _ = split_injected_datetime(messages[0])
         updated_message = (
-            messages[0].content + " The current time in UTC is " + str(current_time)
+            [*content, {"type": "text", "text": suffix}]
+            if isinstance(content, list)
+            else content + suffix
         )
-        system_message = SystemMessage(content=updated_message)
+        system_message = SystemMessage(
+            content=updated_message,
+            additional_kwargs={
+                **messages[0].additional_kwargs,
+                _DATETIME_SUFFIX_KEY: suffix,
+            },
+        )
 
         # Remove the old system message and insert the new one
         messages.append(RemoveMessage(id=messages[0].id))

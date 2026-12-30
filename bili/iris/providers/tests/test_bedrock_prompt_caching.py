@@ -22,6 +22,7 @@ from langchain_aws import ChatBedrockConverse
 from langchain_aws.chat_models.bedrock_converse import _messages_to_bedrock
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from bili.iris.nodes.inject_current_datetime import build_inject_current_date_time
 from bili.iris.providers.bedrock_cache import (
     BedrockSystemCachePointMiddleware,
     _system_content_with_cache_point,
@@ -158,6 +159,43 @@ class TestCachePointPlacement:
         seen = _run_middleware(request)
         _, bedrock_system = _messages_to_bedrock(seen["messages"])
         assert bedrock_system == [{"text": "METHODOLOGY"}, _CACHE_POINT]
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            "STABLE PREFIX",
+            [{"type": "text", "text": "STABLE PREFIX"}],
+            [{"type": "text", "text": "STABLE PREFIX"}, _CACHE_POINT],
+        ],
+    )
+    def test_injected_time_stays_outside_cached_prefix(
+        self, content: str | list[dict]
+    ) -> None:
+        """Only the trailing text should change between two no-tool turns."""
+        inject = build_inject_current_date_time()
+        original = SystemMessage(content=content, id="system")
+        system = original
+        for timestamp in ("2026-01-01 10:00:00+00:00", "2026-01-01 10:00:03+00:00"):
+            with patch("bili.iris.nodes.inject_current_datetime.datetime") as clock:
+                clock.now.return_value = timestamp
+                system = inject({"messages": [system]})["messages"][0]
+            seen = _run_middleware(_model_request([system, HumanMessage("hi")]))
+            _, blocks = _messages_to_bedrock(seen["messages"])
+            assert blocks == [
+                {"text": "STABLE PREFIX"},
+                _CACHE_POINT,
+                {"text": f" The current time in UTC is {timestamp}"},
+            ]
+            assert original.content == content
+
+    def test_datetime_without_stable_text_does_not_get_a_cache_point(self) -> None:
+        """A timestamp on its own cannot be reused across turns."""
+        inject = build_inject_current_date_time()
+        state = {"messages": [SystemMessage(content="", id="system")]}
+        system = inject(state)["messages"][0]
+        seen = _run_middleware(_model_request([system, HumanMessage("hi")]))
+        _, blocks = _messages_to_bedrock(seen["messages"])
+        assert blocks == [{"text": system.content}]
 
     def test_system_prompt_string_gets_cache_point(self):
         """A create_agent system_prompt string is turned into a cache-pointed
