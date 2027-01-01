@@ -796,6 +796,9 @@ def build_mcp_node(
     from bili.iris.providers.cli_model_flags import (  # pylint: disable=import-outside-toplevel
         build_model_and_effort_args,
     )
+    from bili.iris.providers.cli_program import (  # pylint: disable=import-outside-toplevel
+        resolve_cli_program,
+    )
     from bili.iris.providers.cli_provider import (  # pylint: disable=import-outside-toplevel
         CliLLMError,
         render_messages,
@@ -885,9 +888,11 @@ def build_mcp_node(
             # not exist until the spawn returns.  subprocess.run never exposes
             # it, so the authorization could not be granted at all.
             try:
+                run_cmd = list(augmented_cmd)
+                run_cmd[0] = resolve_cli_program(run_cmd[0], run_env)
                 # pylint: disable-next=consider-using-with
                 proc = subprocess.Popen(
-                    augmented_cmd,
+                    run_cmd,
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,

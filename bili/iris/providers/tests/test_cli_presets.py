@@ -36,6 +36,8 @@ from bili.iris.providers.cli_provider import CliLLM, CliLLMError, CliProvider
 from bili.iris.providers.preset_provider import CliPresetProvider
 from bili.iris.providers.registry import PROVIDER_REGISTRY
 
+pytestmark = pytest.mark.usefixtures("mock_cli_program_resolution")
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

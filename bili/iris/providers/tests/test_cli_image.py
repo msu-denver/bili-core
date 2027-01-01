@@ -53,9 +53,12 @@ from bili.iris.providers.modality import (
     UnsupportedInputModalityError,
 )
 
+pytestmark = pytest.mark.usefixtures("mock_cli_program_resolution")
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 #: A real 1x1 PNG, so a test that writes it produces a file a tool would
 #: actually recognise rather than arbitrary bytes with a .png suffix.

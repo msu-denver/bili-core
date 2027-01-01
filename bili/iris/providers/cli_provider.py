@@ -146,6 +146,7 @@ from .cli_image import (
     materialized_images,
 )
 from .cli_model_flags import DEFAULT_MODEL_FLAG_TEMPLATE, build_model_and_effort_args
+from .cli_program import resolve_cli_program
 from .modality import (
     IMAGE_DELIVERY_OFFERED_BY_PATH,
     IMAGE_DELIVERY_RESPONSE_KEY,
@@ -744,14 +745,17 @@ class CliLLM(BaseChatModel):
             self.cwd or "<inherited>",
         )
         try:
+            run_env = os.environ.copy()
+            run_cmd = list(cmd)
+            run_cmd[0] = resolve_cli_program(run_cmd[0], run_env)
             result = subprocess.run(  # pylint: disable=subprocess-run-check
-                cmd,
+                run_cmd,
                 input=stdin_text,
                 capture_output=True,
                 text=True,
                 timeout=self.timeout_seconds,  # None disables the timeout
                 cwd=self.cwd,  # None inherits the calling process's cwd
-                env=os.environ.copy(),
+                env=run_env,
             )
         except subprocess.TimeoutExpired as exc:
             raise CliLLMError(

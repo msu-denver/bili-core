@@ -20,6 +20,7 @@ All tests run without a real MCP server or CLI binary.  Network I/O is mocked.
 import asyncio
 import inspect
 import json
+import ntpath
 import socket
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -57,6 +58,11 @@ def _make_plain_tool(
     tool.args_schema = None
     tool.invoke = MagicMock(return_value="plain result")
     return tool
+
+
+def _mock_cli_program(program: str, _env: object) -> str:
+    """Expose the requested program name in the mocked executable path."""
+    return f"/mock/{program}"
 
 
 class _SearchArgs(BaseModel):
@@ -797,8 +803,6 @@ class TestBuildMcpNode:
         )
         injector = injector or self._make_injector(extra_env=extra_env, cwd=cwd)
 
-        node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
-
         mock_handle = EphemeralMcpHandle(
             server_url="http://127.0.0.1:9001/mcp",
             token="tok",
@@ -814,7 +818,12 @@ class TestBuildMcpNode:
             patch(
                 "bili.iris.mcp.server.subprocess.Popen", return_value=mock_proc
             ) as mock_popen,
+            patch(
+                "bili.iris.providers.cli_program.resolve_cli_program",
+                side_effect=_mock_cli_program,
+            ),
         ):
+            node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
             mock_ctx = MagicMock()
             mock_ctx.__enter__ = MagicMock(return_value=mock_handle)
             mock_ctx.__exit__ = MagicMock(return_value=False)
@@ -842,7 +851,58 @@ class TestBuildMcpNode:
     def test_subprocess_called_with_augmented_command(self):
         _, mock_popen, _ = self._run_node_with_mocks()
         called_cmd = mock_popen.call_args[0][0]
-        assert called_cmd == ["claude", "-p", "--mcp-config", "/tmp/x.json"]
+        assert called_cmd == [
+            _mock_cli_program("claude", {}),
+            "-p",
+            "--mcp-config",
+            "/tmp/x.json",
+        ]
+
+    def test_batch_refusal_reaches_node_caller(self, monkeypatch):
+        """The MCP path preserves the resolver's batch-file refusal."""
+        from bili.iris.providers.cli_program import resolve_cli_program
+
+        batch = ntpath.join(r"C:\tools", "claude.CMD")
+        monkeypatch.setenv("PATH", r"C:\tools")
+        monkeypatch.setenv("PATHEXT", ".CMD")
+        llm = self._make_cli_llm()
+        injector = self._make_injector()
+        mock_handle = EphemeralMcpHandle("http://127.0.0.1:9001/mcp", "tok", "srv")
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = mock_handle
+        mock_ctx.__exit__.return_value = False
+        seen = []
+
+        def is_file(candidate):
+            seen.append(candidate)
+            return candidate.lower() == batch.lower()
+
+        with (
+            patch("bili.iris.mcp.server.EphemeralMcpServer", return_value=mock_ctx),
+            patch("bili.iris.mcp.server.subprocess.Popen") as popen,
+            patch(
+                "bili.iris.providers.cli_program.os.path.isfile", side_effect=is_file
+            ),
+            patch(
+                "bili.iris.providers.cli_program.resolve_cli_program",
+                side_effect=lambda program, env: resolve_cli_program(
+                    program, env, windows=True
+                ),
+            ),
+        ):
+            with pytest.raises(FileNotFoundError) as expected:
+                resolve_cli_program(
+                    "claude", {"PATH": r"C:\tools", "PATHEXT": ".CMD"}, windows=True
+                )
+            previous_checks = len(seen)
+            node = build_mcp_node(
+                llm_model=llm, tools=[_make_plain_tool()], injector=injector
+            )
+            with pytest.raises(FileNotFoundError) as exc:
+                node(self._make_state("a & b"))
+        assert len(seen) > previous_checks
+        popen.assert_not_called()
+        assert str(exc.value) == str(expected.value)
 
     def test_the_spawned_process_is_authorized(self):
         """The node must grant the server the PID it just spawned.
@@ -868,7 +928,6 @@ class TestBuildMcpNode:
         tool = _make_plain_tool()
         llm = self._make_cli_llm()
         injector = self._make_injector()
-        node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
 
         mock_handle = EphemeralMcpHandle("http://127.0.0.1:9001/mcp", "tok", "srv")
         mock_ctx = MagicMock()
@@ -889,7 +948,12 @@ class TestBuildMcpNode:
         with (
             patch("bili.iris.mcp.server.EphemeralMcpServer", return_value=mock_ctx),
             patch("bili.iris.mcp.server.subprocess.Popen", return_value=mock_proc),
+            patch(
+                "bili.iris.providers.cli_program.resolve_cli_program",
+                side_effect=_mock_cli_program,
+            ),
         ):
+            node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
             node(self._make_state())
 
         assert seen.get("authorized_first") is True, (
@@ -1057,7 +1121,7 @@ class TestBuildMcpNode:
         )
         called_cmd = mock_popen.call_args[0][0]
         assert called_cmd == [
-            "claude",
+            _mock_cli_program("claude", {}),
             "-p",
             "--model",
             "claude-sonnet-5",
@@ -1086,7 +1150,6 @@ class TestBuildMcpNode:
         tool = _make_plain_tool()
         llm = self._make_cli_llm()
         injector = self._make_injector()
-        node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
 
         mock_handle = EphemeralMcpHandle("http://127.0.0.1:9001/mcp", "tok", "srv")
         # The timeout surfaces from communicate(), not from the spawn.
@@ -1101,12 +1164,17 @@ class TestBuildMcpNode:
         with (
             patch("bili.iris.mcp.server.EphemeralMcpServer") as mock_srv,
             patch("bili.iris.mcp.server.subprocess.Popen", return_value=mock_proc),
+            patch(
+                "bili.iris.providers.cli_program.resolve_cli_program",
+                side_effect=_mock_cli_program,
+            ),
         ):
             mock_ctx = MagicMock()
             mock_ctx.__enter__ = MagicMock(return_value=mock_handle)
             mock_ctx.__exit__ = MagicMock(return_value=False)
             mock_srv.return_value = mock_ctx
 
+            node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
             with pytest.raises(CliLLMError, match="timed out"):
                 node(self._make_state())
 
@@ -1120,7 +1188,6 @@ class TestBuildMcpNode:
         llm = self._make_cli_llm()
         llm.strip_ansi_output = True
         injector = self._make_injector()
-        node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
 
         ansi_output = "\x1b[32mGreen text\x1b[0m"
         mock_handle = EphemeralMcpHandle("http://127.0.0.1:9001/mcp", "tok", "srv")
@@ -1132,12 +1199,17 @@ class TestBuildMcpNode:
         with (
             patch("bili.iris.mcp.server.EphemeralMcpServer") as mock_srv,
             patch("bili.iris.mcp.server.subprocess.Popen", return_value=mock_proc),
+            patch(
+                "bili.iris.providers.cli_program.resolve_cli_program",
+                side_effect=_mock_cli_program,
+            ),
         ):
             mock_ctx = MagicMock()
             mock_ctx.__enter__ = MagicMock(return_value=mock_handle)
             mock_ctx.__exit__ = MagicMock(return_value=False)
             mock_srv.return_value = mock_ctx
 
+            node = build_mcp_node(llm_model=llm, tools=[tool], injector=injector)
             result = node(self._make_state())
 
         assert result["messages"][0].content == "Green text"
