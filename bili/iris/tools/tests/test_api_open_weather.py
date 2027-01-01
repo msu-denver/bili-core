@@ -54,6 +54,7 @@ class TestGetGeocode:
 
         assert (lat, lon) == (39.7, -104.9)
         called_url = mock_get.call_args[0][0]
+        assert called_url.startswith("https://")
         assert "geo/1.0/direct?q=Denver,CO,US" in called_url
         assert "appid=k123" in called_url
         assert mock_get.call_args[1]["timeout"] == 10
@@ -91,6 +92,7 @@ class TestGetGeocodeFromZip:
 
         assert (lat, lon) == (40.0, -105.0)
         called_url = mock_get.call_args[0][0]
+        assert called_url.startswith("https://")
         assert "geo/1.0/zip?zip=80202,US" in called_url
         assert "appid=zk" in called_url
 

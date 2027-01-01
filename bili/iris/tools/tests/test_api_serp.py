@@ -10,6 +10,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from langchain_core.tools import Tool
 
 from bili.iris.tools import api_serp
@@ -120,6 +121,33 @@ class TestExecuteQuery:
         parsed = json.loads(result)
         assert parsed["query"] == "cats"
         assert parsed["results"][0]["title"] == "Cats"
+
+    @pytest.mark.parametrize("failure", ["timeout", "http_error", "invalid_json"])
+    @patch.dict("os.environ", {"SERP_API_KEY": "serp-test-key"}, clear=False)
+    @patch("bili.iris.tools.api_serp.requests.get")
+    def test_request_failure_reaches_model_without_the_key(
+        self, mock_get: MagicMock, failure: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        def fake_get(url: str, timeout: int) -> requests.Response:
+            if failure == "timeout":
+                raise requests.exceptions.ConnectTimeout(url)
+            response = requests.Response()
+            response.url = url
+            response.status_code = 401 if failure == "http_error" else 200
+            return response
+
+        mock_get.side_effect = fake_get
+        tool = init_serp_api_tool("serp", "Search")
+
+        result = tool.invoke(
+            {"type": "tool_call", "id": "c1", "name": "serp", "args": {"query": "cats"}}
+        )
+
+        assert result.status == "error"
+        assert result.content == "Could not retrieve search results from the SERP API."
+        assert "SERP API request failed" in caplog.text
+        assert ("status 401" in caplog.text) == (failure == "http_error")
+        assert "serp-test-key" not in caplog.text
 
 
 class TestInitSerpApiTool:
