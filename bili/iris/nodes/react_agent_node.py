@@ -114,7 +114,7 @@ from langchain_core.tools import Tool
 from langgraph.constants import TAG_NOSTREAM
 
 from bili.iris.graph_builder.classes.node import Node
-from bili.iris.multimodal import message_has_non_text_parts
+from bili.iris.multimodal import content_text, message_has_non_text_parts
 from bili.utils.langgraph_utils import State
 from bili.utils.logging_utils import get_logger
 
@@ -366,7 +366,8 @@ def _build_prompted_react_loop(
         for iteration in range(max_react_iterations):
             # ── Model call ────────────────────────────────────────────────────
             response = llm_model.invoke(messages, config=llm_config)
-            response_text = str(response.content) if response.content else ""
+            # Some providers return a list of blocks, Bedrock whenever it streams.
+            response_text = content_text(response.content)
             last_response_text = response_text
 
             LOGGER.debug(
@@ -646,6 +647,13 @@ def build_react_agent_node(
             len(tools),
             max_react_iterations,
         )
+        if middleware:
+            LOGGER.warning(
+                "%d middleware configured but tool_strategy='facilitated'; "
+                "middleware only applies on the native create_agent path and "
+                "is ignored by the prompted ReAct loop.",
+                len(middleware),
+            )
         agent = _build_prompted_react_loop(
             llm_model=llm_model,
             tools=tools,

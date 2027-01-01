@@ -592,8 +592,11 @@ class GraphBuilder:  # pylint: disable=too-few-public-methods,too-many-instance-
 
         Merges three layers (lowest to highest priority):
         1. RuntimeContext services (base layer)
-        2. Parent agent config (LLM, tools, tool strategy, persona)
+        2. Parent agent config (LLM, tools, persona)
         3. Node-specific config overrides from ``PipelineNodeSpec``
+
+        A ``react_agent`` step with tools also gets the tool strategy of the
+        agent's model, unless one of the layers already settles it.
         """
         kwargs: Dict[str, Any] = {}
 
@@ -602,26 +605,20 @@ class GraphBuilder:  # pylint: disable=too-few-public-methods,too-many-instance-
             kwargs.update(self._runtime_context.as_dict())
 
         # Resolve LLM from parent agent if available
+        agent_llm = None
         if parent_agent.model_name:
             try:
                 from bili.aether.compiler.llm_resolver import (  # pylint: disable=import-outside-toplevel
                     create_llm,
-                    resolve_tool_strategy,
                     resolve_tools,
                 )
 
-                kwargs["llm_model"] = create_llm(parent_agent)
+                agent_llm = create_llm(parent_agent)
+                kwargs["llm_model"] = agent_llm
 
                 # Also resolve tools if the parent agent has them
                 if parent_agent.tools:
                     kwargs["tools"] = resolve_tools(parent_agent)
-                    # How those tools are called depends on the model.  A step
-                    # that names its own model, or sets the older
-                    # ``supports_tools``, decides for itself.
-                    if not {"llm_model", "supports_tools"} & node_spec.config.keys():
-                        kwargs["tool_strategy"] = resolve_tool_strategy(
-                            parent_agent.model_name
-                        )
             except Exception:  # pylint: disable=broad-exception-caught
                 LOGGER.warning(
                     "Could not resolve LLM/tools for pipeline node '%s'",
@@ -637,6 +634,22 @@ class GraphBuilder:  # pylint: disable=too-few-public-methods,too-many-instance-
 
         # Merge node-specific config (overrides parent-level kwargs)
         kwargs.update(node_spec.config)
+
+        # How the tools are called depends on the model, so this is decided on
+        # the merged result: the tools may have failed to load, and the step may
+        # run on a model of its own.
+        if (
+            node_spec.node_type == "react_agent"
+            and kwargs.get("tools")
+            and agent_llm is not None
+            and kwargs["llm_model"] is agent_llm
+            and not {"tool_strategy", "supports_tools"} & kwargs.keys()
+        ):
+            from bili.aether.compiler.llm_resolver import (  # pylint: disable=import-outside-toplevel
+                resolve_tool_strategy,
+            )
+
+            kwargs["tool_strategy"] = resolve_tool_strategy(parent_agent.model_name)
 
         return kwargs
 

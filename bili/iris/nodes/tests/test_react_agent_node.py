@@ -905,6 +905,20 @@ class TestToolStrategyRouting:
         mock_create_agent.assert_not_called()
         assert callable(result)
 
+    def test_middleware_on_the_facilitated_path_is_reported(self):
+        """Middleware can't run in the prompted loop, so it is not dropped silently."""
+        with patch("bili.iris.nodes.react_agent_node.LOGGER") as logger:
+            for middleware in (None, [MagicMock()]):
+                build_react_agent_node(
+                    tools=[MagicMock()],
+                    llm_model=MagicMock(),
+                    middleware=middleware,
+                    tool_strategy="facilitated",
+                )
+
+        logger.warning.assert_called_once()
+        assert "middleware" in logger.warning.call_args.args[0]
+
     @patch("bili.iris.nodes.react_agent_node.create_agent")
     def test_supports_tools_false_still_routes_facilitated(self, mock_create_agent):
         """Legacy supports_tools=False infers 'facilitated' when tool_strategy absent."""
