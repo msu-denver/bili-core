@@ -14,7 +14,8 @@ reports which one answered and why:
 
 1. A **qualified** name, ``<provider_type>:<model>``, names its provider
    outright.  ``AgentSpec`` has no provider field, so for a declarative run
-   this is the only way to override the preference below.
+   this is the only way to override the preference below, and the only way
+   to reach a provider an application registered itself.
 2. An exact match on ``model_id`` or display ``model_name`` in
    ``LLM_MODELS``.
 3. When step 2 matches **more than one provider**, the collision is broken
@@ -210,14 +211,30 @@ def _llm_models() -> Dict[str, Any]:
     return LLM_MODELS
 
 
+def _registered_provider(provider_type: str) -> Any:
+    """Return the provider class registered as *provider_type*, or ``None``.
+
+    Lazy and guarded for the same reason as :func:`_llm_models`.
+    """
+    try:
+        from bili.iris.providers import (  # noqa: E402  pylint: disable=import-outside-toplevel
+            get_provider,
+        )
+    except ImportError:  # pragma: no cover - mirrors the _llm_models degrade
+        LOGGER.debug("bili.iris.providers not available; skipping registry lookup")
+        return None
+    return get_provider(provider_type)
+
+
 def _split_qualified(model_name: str) -> Optional[Tuple[str, str]]:
     """Split a ``<provider_type>:<model>`` name, or return ``None``.
 
     The qualifier is the provider type itself, so there is no alias table to
-    keep in step with the catalog: the accepted prefixes are exactly the keys
-    of ``LLM_MODELS``.  A name whose prefix is not one of those keys is not a
-    qualified name and is left alone, which is what keeps an ordinary id
-    carrying a colon (a local tag such as ``"qwen3:8b"``) working.
+    keep in step with the catalog: the accepted prefixes are the keys of
+    ``LLM_MODELS`` and the types in the provider registry, which is how a
+    provider an application registers itself is named.  Any other prefix does
+    not make a qualified name and is left alone, which is what keeps an
+    ordinary id carrying a colon (a local tag such as ``"qwen3:8b"``) working.
 
     :param model_name: The name from the caller.
     :returns: ``(provider_type, model)`` or ``None``.
@@ -227,7 +244,7 @@ def _split_qualified(model_name: str) -> Optional[Tuple[str, str]]:
     prefix, sep, rest = model_name.partition(":")
     if not sep or not rest:
         return None
-    if prefix not in _llm_models():
+    if prefix not in _llm_models() and _registered_provider(prefix) is None:
         return None
     return prefix, rest
 
@@ -264,8 +281,8 @@ def _resolve_qualified(model_name: str) -> Optional[ModelResolution]:
         model_id=model,
         source="qualified",
         reason=(
-            f"the name named provider '{provider}' outright; that catalog has "
-            f"no entry for '{model}', which is passed through as the model id"
+            f"the name named provider '{provider}' outright; the catalog has no "
+            f"entry for '{model}' there, so it is passed through as the model id"
         ),
         candidates=_catalog_candidates(model),
     )
@@ -461,6 +478,18 @@ def _resolved_catalog_entry(model_name: str) -> Optional[Dict[str, Any]]:
         if entry.get("model_id") == resolution.model_id:
             return entry
     return None
+
+
+def _uncataloged_provider(model_name: str) -> Any:
+    """Return the registered provider *model_name* names, or ``None``.
+
+    Only for a qualifier the catalog does not know: a catalog key keeps
+    answering from the catalog alone.
+    """
+    split = _split_qualified(model_name)
+    if split is None or split[0] in _llm_models():
+        return None
+    return _registered_provider(split[0])
 
 
 def _resolve_model_full(
@@ -777,7 +806,11 @@ def create_llm(agent: AgentSpec) -> Any:
 
 
 def resolve_tool_strategy(model_name: str) -> str:
-    """Return the ``tool_strategy`` for *model_name* from ``LLM_MODELS``.
+    """Return the ``tool_strategy`` for *model_name*.
+
+    It comes from the model's ``LLM_MODELS`` entry or, for a name qualified
+    with a registered provider the catalog does not know, from that provider's
+    :attr:`~bili.iris.providers.base.LLMProvider.tool_strategy`.
 
     The ``tool_strategy`` field classifies how agents should invoke tools for a
     given model:
@@ -811,6 +844,10 @@ def resolve_tool_strategy(model_name: str) -> str:
     Returns:
         One of ``"native"``, ``"facilitated"``, ``"mcp"``, or ``"none"``.
     """
+    provider_class = _uncataloged_provider(model_name)
+    if provider_class is not None:
+        return provider_class.tool_strategy
+
     entry = _resolved_catalog_entry(model_name)
     if entry is None:
         LOGGER.debug(
