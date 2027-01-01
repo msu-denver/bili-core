@@ -120,7 +120,7 @@ def get_geocode(city_name, state_code="CO", country_code="US"):
     sanitized_country = sanitize_input(country_code)
 
     url = (
-        f"http://api.openweathermap.org/geo/1.0/direct?"
+        f"https://api.openweathermap.org/geo/1.0/direct?"
         f"q={sanitized_city},{sanitized_state},{sanitized_country}&limit=5&appid={api_key}"
     )
 
@@ -158,7 +158,7 @@ def get_geocode_from_zip(
     sanitized_zip = sanitize_input(zip_code)
     sanitized_country = sanitize_input(country_code)
 
-    url = f"http://api.openweathermap.org/geo/1.0/zip?zip={sanitized_zip},{sanitized_country}&appid={api_key}"
+    url = f"https://api.openweathermap.org/geo/1.0/zip?zip={sanitized_zip},{sanitized_country}&appid={api_key}"
 
     try:
         response = requests.get(url, timeout=10)

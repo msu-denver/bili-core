@@ -40,7 +40,7 @@ import re
 import urllib.parse
 
 import requests
-from langchain_core.tools import Tool
+from langchain_core.tools import Tool, ToolException
 
 from bili.streamlit_ui.utils.streamlit_utils import conditional_cache_resource
 from bili.utils.logging_utils import get_logger
@@ -149,6 +149,7 @@ def execute_query(query: str) -> str:
     :type query: str
     :return: A JSON-formatted string containing the filtered API response for the given query.
     :rtype: str
+    :raises ToolException: If the request fails or the response is not valid JSON.
     """
     api_key = os.environ["SERP_API_KEY"]
     sanitized_query = sanitize_serp_query(query)
@@ -156,8 +157,20 @@ def execute_query(query: str) -> str:
         "Executing SERP query: %s (sanitized from: %s)", sanitized_query, query[:50]
     )
     url = f"https://serpapi.com/search.json?q={sanitized_query}&api_key={api_key}"
-    response = requests.get(url, timeout=10)
-    data = response.json()
+    try:
+        response = requests.get(url, timeout=10)
+        response.raise_for_status()
+        data = response.json()
+    except requests.exceptions.RequestException as exc:
+        # Request exceptions can include the URL and its api_key query parameter.
+        LOGGER.error(
+            "SERP API request failed (%s, status %s)",
+            type(exc).__name__,
+            getattr(exc.response, "status_code", None),
+        )
+        raise ToolException(
+            "Could not retrieve search results from the SERP API."
+        ) from None
 
     # Filter results to reduce token usage
     filtered_data = filter_serp_results(data)
@@ -190,5 +203,6 @@ def init_serp_api_tool(name, description, middleware=None) -> Tool:
         name=name,
         func=execute_query,
         description=description,
+        handle_tool_error=True,
         middleware=middleware or [],
     )
