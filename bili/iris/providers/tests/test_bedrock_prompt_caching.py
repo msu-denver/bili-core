@@ -30,6 +30,7 @@ from bili.iris.providers.bedrock_cache import (
 from bili.iris.providers.bedrock_provider import (
     _is_cacheable_bedrock_model,
     build_prompt_caching_middleware,
+    without_cache_points,
 )
 
 _CACHE_POINT = {"cachePoint": {"type": "default"}}
@@ -367,3 +368,38 @@ def test_cache_point_reaches_api_and_reuse_reports_cache_read():
 
 if __name__ == "__main__":  # pragma: no cover
     sys.exit(pytest.main([__file__, "-v"]))
+
+
+# ---------------------------------------------------------------------------
+# without_cache_points: what the next model of a fallback chain receives
+# ---------------------------------------------------------------------------
+
+
+def _cached_messages():
+    text = {"type": "text", "text": "prefix"}
+    return [SystemMessage(content=[text, _CACHE_POINT]), HumanMessage(content="hi")]
+
+
+@pytest.mark.parametrize("model", [object(), _bedrock(_LLAMA_ID)])
+def test_cache_points_are_removed_for_a_model_without_caching(model):
+    """Only the cache point goes, and the caller's messages are untouched."""
+    messages = _cached_messages()
+
+    cleaned = without_cache_points(messages, model)
+
+    assert cleaned[0].content == [{"type": "text", "text": "prefix"}]
+    assert cleaned[1] is messages[1]
+    assert messages == _cached_messages()
+
+
+def test_cache_points_are_kept_for_a_model_with_caching():
+    """Another Claude or Nova model on Bedrock can use them."""
+    messages = _cached_messages()
+
+    assert without_cache_points(messages, _bedrock(_NOVA_ID)) is messages
+
+
+@pytest.mark.parametrize("given", ["a prompt", [HumanMessage(content="hi")]])
+def test_input_without_cache_points_is_returned_as_is(given):
+    """Nothing is copied when there is nothing to remove."""
+    assert without_cache_points(given, object()) is given
