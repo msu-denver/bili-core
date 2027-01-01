@@ -549,7 +549,10 @@ def resolve_provider(model_name: str) -> str:
 
 
 def _forward_cli_subprocess_kwargs(
-    agent: AgentSpec, provider: str, kwargs: Dict[str, Any]
+    agent: AgentSpec,
+    provider: str,
+    kwargs: Dict[str, Any],
+    model_settings_for: Optional[str] = None,
 ) -> None:
     """Forward ``AgentSpec.cli_subprocess_*`` fields into *kwargs* for CLI providers.
 
@@ -561,6 +564,11 @@ def _forward_cli_subprocess_kwargs(
     :param agent: The ``AgentSpec`` whose ``cli_subprocess_*`` fields may be set.
     :param provider: The resolved provider type string (e.g. ``"cli_claude_code"``).
     :param kwargs: The in-progress ``load_model`` kwargs dict; updated in place.
+    :param model_settings_for: The one CLI provider type that
+        ``cli_subprocess_model`` and ``cli_subprocess_reasoning_effort`` were
+        written for, or ``None`` for *provider* itself.  Their values belong to
+        one CLI (a Claude model name means nothing to Codex), so any other
+        keeps its own defaults.
     """
     if not provider.startswith("cli"):
         return
@@ -580,6 +588,18 @@ def _forward_cli_subprocess_kwargs(
 
     if agent.cli_subprocess_retry_backoff is not None:
         kwargs["retry_backoff_seconds"] = agent.cli_subprocess_retry_backoff
+
+    if model_settings_for not in (None, provider):
+        if agent.cli_subprocess_model or agent.cli_subprocess_reasoning_effort:
+            LOGGER.warning(
+                "Agent '%s': cli_subprocess_model and "
+                "cli_subprocess_reasoning_effort apply to '%s' and not to the "
+                "fallback provider '%s', which uses its own defaults.",
+                agent.agent_id,
+                model_settings_for,
+                provider,
+            )
+        return
 
     if agent.cli_subprocess_model is not None:
         kwargs["model"] = agent.cli_subprocess_model
@@ -676,7 +696,8 @@ def create_llm(agent: AgentSpec) -> Any:
     :class:`~bili.iris.providers.fallback.FallbackLLM` that transparently
     tries each fallback provider on retryable errors (rate limits, transient
     API failures).  The same ``temperature`` and ``max_tokens`` values are
-    applied to each fallback.  Callers see no difference — the returned
+    applied to each fallback, and the ``cli_subprocess_*`` settings to each one
+    that runs a CLI.  Callers see no difference — the returned
     object always exposes ``.invoke()`` / ``.stream()`` / ``.astream()``.
 
     When ``agent.fallback_models`` is empty (the default), this function
@@ -756,6 +777,9 @@ def create_llm(agent: AgentSpec) -> Any:
     # Build the ordered fallback chain from the AgentSpec's fallback_models
     # list.  Each model name is resolved exactly like the primary model_name.
     fallback_chain: List[Tuple[str, Dict[str, Any]]] = []
+    # The first CLI in the chain, the primary included, is the one the agent's
+    # cli_subprocess_model and cli_subprocess_reasoning_effort are for.
+    first_cli = provider if provider.startswith("cli") else None
     for fb_model_name in agent.fallback_models:
         # Resolved through the same entry point as the primary, so a bare
         # fallback name -- which is what a fallback list usually holds, since
@@ -779,6 +803,9 @@ def create_llm(agent: AgentSpec) -> Any:
         fb_schema = _resolve_structured_schema(agent, fb_provider)
         if fb_schema is not None:
             fb_kwargs["structured_output_schema"] = fb_schema
+        if first_cli is None and fb_provider.startswith("cli"):
+            first_cli = fb_provider
+        _forward_cli_subprocess_kwargs(agent, fb_provider, fb_kwargs, first_cli)
         fallback_chain.append((fb_provider, fb_kwargs))
         LOGGER.debug(
             "Agent '%s': registered fallback provider=%s, model_id=%s (%s)",
@@ -968,9 +995,7 @@ def resolve_tools(agent: AgentSpec) -> list:
         return []
 
     try:
-        from bili.iris.config.tool_config import (  # noqa: E402  pylint: disable=import-outside-toplevel
-            TOOLS as TOOL_CONFIG,
-        )
+        from bili.iris.config.tool_config import TOOLS as TOOL_CONFIG  # noqa: E402  pylint: disable=import-outside-toplevel
         from bili.iris.loaders.tools_loader import (  # noqa: E402  pylint: disable=import-outside-toplevel
             initialize_tools,
         )

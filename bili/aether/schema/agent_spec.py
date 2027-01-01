@@ -130,8 +130,11 @@ class AgentSpec(BaseModel):
             "``model_name`` — display name or model_id, looked up in "
             "``LLM_MODELS`` then by heuristic.  The same ``temperature`` and "
             "``max_tokens`` values from this AgentSpec are applied to each "
-            "fallback.  Leave empty (the default) to disable fallback "
-            "behaviour entirely."
+            "fallback, and the ``cli_subprocess_*`` settings to each fallback "
+            "that runs a CLI.  ``cli_subprocess_model`` and "
+            "``cli_subprocess_reasoning_effort`` apply only to the first CLI "
+            "in the chain and to fallbacks on that same CLI.  Leave empty "
+            "(the default) to disable fallback behaviour entirely."
         ),
     )
 
