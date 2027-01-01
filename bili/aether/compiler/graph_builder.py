@@ -592,7 +592,7 @@ class GraphBuilder:  # pylint: disable=too-few-public-methods,too-many-instance-
 
         Merges three layers (lowest to highest priority):
         1. RuntimeContext services (base layer)
-        2. Parent agent config (LLM, tools, persona)
+        2. Parent agent config (LLM, tools, tool strategy, persona)
         3. Node-specific config overrides from ``PipelineNodeSpec``
         """
         kwargs: Dict[str, Any] = {}
@@ -606,6 +606,7 @@ class GraphBuilder:  # pylint: disable=too-few-public-methods,too-many-instance-
             try:
                 from bili.aether.compiler.llm_resolver import (  # pylint: disable=import-outside-toplevel
                     create_llm,
+                    resolve_tool_strategy,
                     resolve_tools,
                 )
 
@@ -614,6 +615,13 @@ class GraphBuilder:  # pylint: disable=too-few-public-methods,too-many-instance-
                 # Also resolve tools if the parent agent has them
                 if parent_agent.tools:
                     kwargs["tools"] = resolve_tools(parent_agent)
+                    # How those tools are called depends on the model.  A step
+                    # that names its own model, or sets the older
+                    # ``supports_tools``, decides for itself.
+                    if not {"llm_model", "supports_tools"} & node_spec.config.keys():
+                        kwargs["tool_strategy"] = resolve_tool_strategy(
+                            parent_agent.model_name
+                        )
             except Exception:  # pylint: disable=broad-exception-caught
                 LOGGER.warning(
                     "Could not resolve LLM/tools for pipeline node '%s'",
