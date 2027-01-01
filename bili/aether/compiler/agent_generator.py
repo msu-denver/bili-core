@@ -156,6 +156,7 @@ def _generate_llm_agent_node(agent: AgentSpec) -> Callable[[dict], dict]:
     # pylint: disable=import-outside-toplevel
     from bili.aether.compiler.llm_resolver import (
         create_llm,
+        require_native_fallback_tools,
         resolve_tool_strategy,
         resolve_tools,
     )
@@ -168,6 +169,8 @@ def _generate_llm_agent_node(agent: AgentSpec) -> Callable[[dict], dict]:
     )
 
     if tools:
+        if tool_strategy == "native":
+            require_native_fallback_tools(agent)
         return _generate_tool_agent_node(
             agent, llm, tools, middleware, tool_strategy=tool_strategy
         )

@@ -7,6 +7,8 @@ Covers:
 - ``FallbackLLM.invoke()`` — first-fails-falls-to-second, all-fail-raises,
   no-fallback-configured (plain passthrough), fatal-error-does-not-fallback,
   max_attempts cap
+- ``FallbackLLM.ainvoke()`` — same rules as ``invoke()``
+- ``FallbackLLM.bind_tools()`` — tools reach whichever member answers
 - ``FallbackLLM.stream()`` — same retryable vs fatal split
 - ``FallbackLLM.from_chain()`` — end-to-end construction via ProviderChain
 - ``build_fallback_llm()`` — convenience constructor
@@ -18,7 +20,7 @@ Covers:
 # pylint: disable=too-few-public-methods,duplicate-code,no-member,too-many-lines
 
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -398,6 +400,102 @@ class TestFallbackLLMInvoke:
         p1.invoke.assert_called_once()
         p2.invoke.assert_called_once()
         p3.invoke.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# FallbackLLM.ainvoke()
+# ---------------------------------------------------------------------------
+
+
+def _async_llm(response=None, side_effect=None):
+    """Return a mock LLM whose ``ainvoke`` is awaitable."""
+    llm = MagicMock()
+    llm.ainvoke = AsyncMock(return_value=response, side_effect=side_effect)
+    return llm
+
+
+class TestFallbackLLMAinvoke:
+    """The async call follows the same rules as invoke()."""
+
+    _policy = FallbackPolicy(retryable_exceptions=(_RetryableError,))
+
+    def _ainvoke(self, *llms, **kwargs):
+        chain = FallbackLLM(llms[0], fallbacks=list(llms[1:]), policy=self._policy)
+        return asyncio.run(chain.ainvoke(["msg"], **kwargs))
+
+    def test_primary_success_no_fallback_called(self):
+        """A healthy primary answers, and receives the kwargs."""
+        primary, fallback = _async_llm("primary"), _async_llm("fallback")
+
+        assert self._ainvoke(primary, fallback, stop=["x"]) == "primary"
+        primary.ainvoke.assert_awaited_once_with(["msg"], stop=["x"])
+        fallback.ainvoke.assert_not_awaited()
+
+    def test_retryable_error_falls_to_second(self):
+        """A retryable error moves to the next provider."""
+        primary = _async_llm(side_effect=_RetryableError("down"))
+
+        assert self._ainvoke(primary, _async_llm("fallback")) == "fallback"
+
+    def test_fatal_error_does_not_fallback(self):
+        """A fatal error propagates at once."""
+        fallback = _async_llm("fallback")
+
+        with pytest.raises(_FatalError):
+            self._ainvoke(_async_llm(side_effect=_FatalError("bad")), fallback)
+        fallback.ainvoke.assert_not_awaited()
+
+    def test_all_fail_raises_last_exception(self):
+        """An exhausted chain raises the last error."""
+        with pytest.raises(_RetryableError, match="second"):
+            self._ainvoke(
+                _async_llm(side_effect=_RetryableError("first")),
+                _async_llm(side_effect=_RetryableError("second")),
+            )
+
+
+# ---------------------------------------------------------------------------
+# FallbackLLM.bind_tools()
+# ---------------------------------------------------------------------------
+
+
+class TestFallbackLLMBindTools:
+    """Tools are bound to whichever member answers."""
+
+    def test_binds_the_member_that_answers(self):
+        """Tools and options reach each member; the original stays unbound."""
+        primary, fallback = MagicMock(), MagicMock()
+        primary.bind_tools.return_value = _mock_llm(side_effect=_RetryableError("down"))
+        fallback.bind_tools.return_value = _mock_llm("with tools")
+        primary.invoke.return_value = "without tools"
+        policy = FallbackPolicy(retryable_exceptions=(_RetryableError,))
+        llm = FallbackLLM(primary, fallbacks=[fallback], policy=policy)
+
+        bound = llm.bind_tools(["tool"], tool_choice="any")
+
+        assert bound.invoke(["msg"]) == fallback.bind_tools.return_value.invoke(["msg"])
+        primary.bind_tools.assert_called_once_with(["tool"], tool_choice="any")
+        fallback.bind_tools.assert_called_once_with(["tool"], tool_choice="any")
+        assert llm.invoke(["msg"]) == "without tools"
+
+    def test_lazy_fallback_is_loaded_once_across_bindings(self):
+        """An agent binds again on every call; the model is not reloaded."""
+        primary, fallback = MagicMock(), MagicMock()
+        primary.bind_tools.return_value = _mock_llm(side_effect=_RetryableError("down"))
+        loader = MagicMock(return_value=fallback)
+        llm = FallbackLLM(
+            primary,
+            fallback_specs=[("any_type", {"model_name": "m"})],
+            policy=FallbackPolicy(retryable_exceptions=(_RetryableError,)),
+            loader=loader,
+        )
+
+        bound = llm.bind_tools(["tool"])
+        loader.assert_not_called()
+        bound.invoke(["msg"])
+        llm.bind_tools(["tool"]).invoke(["msg"])
+
+        loader.assert_called_once_with("any_type", {"model_name": "m"})
 
 
 # ---------------------------------------------------------------------------
