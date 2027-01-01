@@ -102,6 +102,38 @@ def build_prompt_caching_middleware(llm_model: Any) -> Optional[Any]:
     return BedrockSystemCachePointMiddleware()
 
 
+def without_cache_points(messages: Any, llm_model: Any) -> Any:
+    """Return *messages* without Bedrock cache points *llm_model* would reject.
+
+    The caching middleware marks the prompt for the first model of a fallback
+    chain.  When the chain moves on, the next model may be from another
+    provider, or a Bedrock model without caching, and either one rejects the
+    ``cachePoint`` block.
+
+    :param messages: The input of a model call.  Anything but a list of
+        messages is returned unchanged.
+    :param llm_model: The model about to receive *messages*.
+    :returns: *messages* itself when there is nothing to remove, otherwise a
+        new list.  The caller's messages are never modified.
+    """
+    if not isinstance(messages, list) or _is_cacheable_bedrock_model(llm_model):
+        return messages
+
+    def _is_cache_point(block: Any) -> bool:
+        return isinstance(block, dict) and "cachePoint" in block
+
+    cleaned = []
+    changed = False
+    for message in messages:
+        content = getattr(message, "content", None)
+        if isinstance(content, list) and any(map(_is_cache_point, content)):
+            kept = [block for block in content if not _is_cache_point(block)]
+            message = message.model_copy(update={"content": kept})
+            changed = True
+        cleaned.append(message)
+    return cleaned if changed else messages
+
+
 # pylint: disable=too-few-public-methods
 class BedrockProvider(LLMProvider):
     """LangChain-native AWS Bedrock Converse API provider.

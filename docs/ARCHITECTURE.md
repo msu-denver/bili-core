@@ -378,7 +378,7 @@ chain = ProviderChain([
 llm = FallbackLLM.from_chain(chain)
 ```
 
-In AETHER, declare `fallback_models` on an `AgentSpec` and the compiler builds the chain automatically. `FallbackLLM` implements the same `.invoke()` / `.stream()` duck type as `BaseChatModel`, so it is a drop-in replacement anywhere an LLM is expected.
+In AETHER, declare `fallback_models` on an `AgentSpec` and the compiler builds the chain automatically. `FallbackLLM` implements the same `.invoke()` / `.stream()` duck type as `BaseChatModel`, so it is a drop-in replacement anywhere an LLM is expected. That includes `.bind_tools()`: the tools stay bound when the chain moves to a fallback. An AETHER agent with tools on the native path needs every fallback to have `tool_strategy` `"native"` as well, and compiling it raises a `ValueError` otherwise.
 
 ### 6. MCP Subsystem (`bili/iris/mcp/`) -- IRIS
 

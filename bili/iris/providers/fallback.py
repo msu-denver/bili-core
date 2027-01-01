@@ -12,8 +12,8 @@ Core types
 - :class:`ProviderChain` — an ordered sequence of ``(provider_type, kwargs)``
   pairs that represents the fallback priority list.
 - :class:`FallbackLLM` — a transparent proxy that tries each entry in the
-  chain on retryable failure and exposes ``.invoke()`` / ``.stream()`` /
-  ``.astream()`` to callers.
+  chain on retryable failure and exposes ``.invoke()`` / ``.ainvoke()`` /
+  ``.stream()`` / ``.astream()`` / ``.bind_tools()`` to callers.
 
 Usage example
 -------------
@@ -47,14 +47,16 @@ providers exist or in what order they should be tried; that is the consumer's
 responsibility.  The engine only handles: exception classification, ordered
 retry, logging, and transparent proxy behaviour.
 
-``FallbackLLM`` implements the same duck-typed ``.invoke()`` / ``.stream()``
-/ ``.astream()`` interface as any LangChain chat model, so it is transparent
+``FallbackLLM`` implements the same duck-typed ``.invoke()`` / ``.ainvoke()``
+/ ``.stream()`` / ``.astream()`` / ``.bind_tools()`` interface as any LangChain
+chat model, so it is transparent
 to AETHER executor nodes, IRIS pipeline nodes, and any other caller that
 receives an LLM object.
 """
 
 # pylint: disable=too-few-public-methods
 
+import copy
 import logging
 from typing import (
     Any,
@@ -68,6 +70,7 @@ from typing import (
     Type,
 )
 
+from bili.iris.providers.bedrock_provider import without_cache_points
 from bili.iris.providers.registry import PROVIDER_REGISTRY
 
 LOGGER = logging.getLogger(__name__)
@@ -319,8 +322,8 @@ class FallbackLLM:
     propagates immediately without trying further providers.
 
     ``FallbackLLM`` is transparent to callers — it exposes the same
-    ``.invoke()`` / ``.stream()`` / ``.astream()`` interface as any
-    LangChain chat model.
+    ``.invoke()`` / ``.ainvoke()`` / ``.stream()`` / ``.astream()`` /
+    ``.bind_tools()`` interface as any LangChain chat model.
 
     Fallback providers are loaded **lazily** — on first use, not at
     construction time.  This means a misconfigured fallback (missing
@@ -381,6 +384,25 @@ class FallbackLLM:
         # point) so a fallback member receives the same catalog-derived load
         # defaults the primary got.
         self._loader: ProviderLoader = loader or _registry_load
+        # Tools given to bind_tools(), bound to each candidate when it is used.
+        self._bound_tools: Optional[Tuple[Any, dict]] = None
+
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "FallbackLLM":
+        """Return a copy of this chain that calls every member with *tools*.
+
+        Each member is bound when the chain reaches it, so a lazy fallback
+        stays unloaded while the primary is healthy.  The copy shares the
+        loaded fallbacks with this chain: an agent binds its tools on every
+        model call, and a fallback is still loaded only once.
+
+        :param tools: The tools, in any form the members accept.
+        :param kwargs: Options forwarded to each member's ``bind_tools``, such
+            as ``tool_choice``.
+        :returns: A new ``FallbackLLM``; this one is unchanged.
+        """
+        bound = copy.copy(self)
+        bound._bound_tools = (tools, kwargs)  # pylint: disable=protected-access
+        return bound
 
     def _get_fallback(self, spec_index: int) -> Any:
         """Return the fallback LLM at *spec_index*, loading it on first use."""
@@ -448,6 +470,16 @@ class FallbackLLM:
             return self._get_fallback(candidate)
         return candidate
 
+    def _prepare(self, llm: Any, messages: Any, attempt_index: int) -> Tuple[Any, Any]:
+        """Return *llm* with the chain's tools bound, and the input to give it."""
+        if attempt_index > 0:
+            # The input may carry cache points placed for the primary.
+            messages = without_cache_points(messages, llm)
+        if self._bound_tools is not None:
+            tools, kwargs = self._bound_tools
+            llm = llm.bind_tools(tools, **kwargs)
+        return llm, messages
+
     def _log_fallback(
         self,
         exc: BaseException,
@@ -489,9 +521,59 @@ class FallbackLLM:
         last_exc: Optional[BaseException] = None
 
         for i, candidate in enumerate(candidates[:max_attempts]):
-            llm = self._resolve_candidate(candidate)
+            llm, messages = self._prepare(self._resolve_candidate(candidate), input, i)
             try:
-                result = llm.invoke(input, **kwargs)
+                result = llm.invoke(messages, **kwargs)
+                if i > 0:
+                    LOGGER.info(
+                        "Fallback to candidate %d/%d succeeded.", i + 1, len(candidates)
+                    )
+                return result
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                if not self._policy.should_fallback(exc):
+                    LOGGER.debug(
+                        "Provider %d raised fatal exception %s; not falling back.",
+                        i + 1,
+                        type(exc).__name__,
+                    )
+                    raise
+                last_exc = exc
+                if i < max_attempts - 1:
+                    self._log_fallback(
+                        exc, i, i + 1, min(max_attempts, len(candidates))
+                    )
+
+        # All candidates exhausted
+        LOGGER.error(
+            "All %d provider candidates failed. Last error: %s",
+            min(max_attempts, len(candidates)),
+            last_exc,
+        )
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("FallbackLLM: no candidates available.")  # pragma: no cover
+
+    async def ainvoke(  # pylint: disable=redefined-builtin
+        self, input: Any, **kwargs: Any
+    ) -> Any:
+        """Async variant of :meth:`invoke`, with the same fallback rules.
+
+        :param input: Messages or prompt to pass to the LLM.
+        :param kwargs: Additional keyword arguments forwarded to each
+            provider's ``.ainvoke()`` call.
+        :returns: The first successful response.
+        :raises: The last provider's exception if all candidates fail,
+            or the original exception immediately if it is classified as
+            fatal.
+        """
+        candidates = self._candidates()
+        max_attempts = self._policy.max_attempts or len(candidates)
+        last_exc: Optional[BaseException] = None
+
+        for i, candidate in enumerate(candidates[:max_attempts]):
+            llm, messages = self._prepare(self._resolve_candidate(candidate), input, i)
+            try:
+                result = await llm.ainvoke(messages, **kwargs)
                 if i > 0:
                     LOGGER.info(
                         "Fallback to candidate %d/%d succeeded.", i + 1, len(candidates)
@@ -547,10 +629,10 @@ class FallbackLLM:
         last_exc: Optional[BaseException] = None
 
         for i, candidate in enumerate(candidates[:max_attempts]):
-            llm = self._resolve_candidate(candidate)
+            llm, messages = self._prepare(self._resolve_candidate(candidate), input, i)
             tokens_yielded = 0
             try:
-                for chunk in llm.stream(input, **kwargs):
+                for chunk in llm.stream(messages, **kwargs):
                     tokens_yielded += 1
                     yield chunk
                 return
@@ -603,10 +685,10 @@ class FallbackLLM:
         last_exc: Optional[BaseException] = None
 
         for i, candidate in enumerate(candidates[:max_attempts]):
-            llm = self._resolve_candidate(candidate)
+            llm, messages = self._prepare(self._resolve_candidate(candidate), input, i)
             tokens_yielded = 0
             try:
-                async for chunk in llm.astream(input, **kwargs):
+                async for chunk in llm.astream(messages, **kwargs):
                     tokens_yielded += 1
                     yield chunk
                 return

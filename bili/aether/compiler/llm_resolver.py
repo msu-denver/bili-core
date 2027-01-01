@@ -862,6 +862,32 @@ def resolve_tool_strategy(model_name: str) -> str:
     return "native" if entry.get("supports_tools", True) else "facilitated"
 
 
+def require_native_fallback_tools(agent: AgentSpec) -> None:
+    """Raise if a fallback model of *agent* can't take tools natively.
+
+    An agent on the native tool path binds its tools to whichever model of the
+    chain answers.  A fallback with another strategy has no native tool
+    calling, which would only show when the first model fails, so it is
+    reported while the graph is compiled.
+
+    Args:
+        agent: An ``AgentSpec`` with tools whose ``model_name`` has the
+            ``"native"`` tool strategy.
+
+    Raises:
+        ValueError: If a fallback model's tool strategy is not ``"native"``.
+    """
+    for name in agent.fallback_models:
+        strategy = resolve_tool_strategy(name)
+        if strategy != "native":
+            raise ValueError(
+                f"Agent '{agent.agent_id}' has tools, but its fallback model "
+                f"'{name}' does not support native tool calling "
+                f"(tool_strategy='{strategy}'). Use a fallback model that "
+                "does, or remove it from fallback_models."
+            )
+
+
 def resolve_prompt_length_limit(model_name: str) -> Optional[int]:
     """Return the declared maximum input-token limit for *model_name*, if known.
 
@@ -910,8 +936,8 @@ def resolve_supports_tools(model_name: str) -> bool:
 
     Note: this function inspects only the primary *model_name*.  When a
     ``FallbackLLM`` chain mixes a tool-capable primary with a non-tool-capable
-    fallback, this function reports the primary's capability only; the fallback
-    model's strategy is not checked here.
+    fallback, this function reports the primary's capability only; see
+    :func:`require_native_fallback_tools` for the fallbacks.
 
     Args:
         model_name: The model identifier from ``AgentSpec.model_name``.
