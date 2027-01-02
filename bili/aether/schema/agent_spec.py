@@ -130,8 +130,11 @@ class AgentSpec(BaseModel):
             "``model_name`` — display name or model_id, looked up in "
             "``LLM_MODELS`` then by heuristic.  The same ``temperature`` and "
             "``max_tokens`` values from this AgentSpec are applied to each "
-            "fallback.  Leave empty (the default) to disable fallback "
-            "behaviour entirely."
+            "fallback, and the ``cli_subprocess_*`` settings to each fallback "
+            "that runs a CLI.  ``cli_subprocess_model`` applies only to the "
+            "first CLI in the chain, and ``cli_subprocess_reasoning_effort`` "
+            "to that one and to fallbacks on the same CLI.  Leave empty "
+            "(the default) to disable fallback behaviour entirely."
         ),
     )
 
@@ -144,8 +147,9 @@ class AgentSpec(BaseModel):
             "'cli_gemini_cli', and any custom CLI preset).  When set, "
             "overrides the preset default (1800 s).  Set to 0 to disable the "
             "timeout entirely (equivalent to None — the subprocess runs until "
-            "it exits naturally).  Only applies to agents whose resolved "
-            "provider is a CLI subprocess type; ignored for API providers."
+            "it exits naturally).  Applies to every CLI the agent can run, "
+            "as its ``model_name`` or in ``fallback_models``; ignored for API "
+            "providers."
         ),
     )
 
@@ -161,9 +165,9 @@ class AgentSpec(BaseModel):
             "(a one-time trust decision for a known directory rather than one "
             "triggered by every caller cwd) or to scope the tool's filesystem "
             "reach to a dedicated directory.  Leave unset (the default) to "
-            "preserve historical behaviour.  Only applies to agents whose "
-            "resolved provider is a CLI subprocess type; ignored for API "
-            "providers."
+            "preserve historical behaviour.  Applies to every CLI the agent "
+            "can run, as its ``model_name`` or in ``fallback_models``; "
+            "ignored for API providers."
         ),
     )
 
@@ -179,8 +183,9 @@ class AgentSpec(BaseModel):
             "preset default (2).  Set to 0 to disable in-process retry "
             "entirely.  Non-transient failures (bad command, auth error, "
             "malformed output) always fail on the first attempt regardless "
-            "of this setting.  Only applies to agents whose resolved "
-            "provider is a CLI subprocess type; ignored for API providers."
+            "of this setting.  Applies to every CLI the agent can run, as its "
+            "``model_name`` or in ``fallback_models``; ignored for API "
+            "providers."
         ),
     )
 
@@ -192,8 +197,9 @@ class AgentSpec(BaseModel):
             "CLI-backed providers (provider types 'cli', 'cli_claude_code', "
             "'cli_codex', 'cli_gemini_cli', and any custom CLI preset); each "
             "subsequent retry doubles the delay.  When set, overrides the "
-            "preset default (1.0 s).  Only applies to agents whose resolved "
-            "provider is a CLI subprocess type; ignored for API providers."
+            "preset default (1.0 s).  Applies to every CLI the agent can run, "
+            "as its ``model_name`` or in ``fallback_models``; ignored for API "
+            "providers."
         ),
     )
 
@@ -208,8 +214,9 @@ class AgentSpec(BaseModel):
             "via the preset's configured model-selection flag (e.g. "
             "'--model <value>' for all three built-in presets).  Leave "
             "unset (the default) to inherit the CLI's own default model -- "
-            "today's behaviour, unchanged.  Only applies to agents whose "
-            "resolved provider is a CLI subprocess type; ignored for API "
+            "today's behaviour, unchanged.  Applies only to the first CLI "
+            "among ``model_name`` and ``fallback_models``; a later one runs "
+            "its own default model, even on the same CLI.  Ignored for API "
             "providers."
         ),
     )
@@ -234,8 +241,9 @@ class AgentSpec(BaseModel):
             "setting is a documented no-op (a warning is logged) for the "
             "'cli_gemini_cli' preset.  Leave unset (the default) to "
             "inherit the CLI's own default reasoning depth -- today's "
-            "behaviour, unchanged.  Only applies to agents whose resolved "
-            "provider is a CLI subprocess type; ignored for API providers."
+            "behaviour, unchanged.  Applies to the first CLI among "
+            "``model_name`` and ``fallback_models``, and to later fallbacks "
+            "on that same CLI; ignored for other CLIs and for API providers."
         ),
     )
 
