@@ -360,7 +360,7 @@ START → persona_summary → datetime → react_agent → timestamp → trim_su
 AETHER resolves `tool_strategy` automatically from the catalog via
 `resolve_tool_strategy(model_name)`. A provider an application registers itself
 has no catalog entry: name it as `<provider_type>:<model>`, and the strategy is
-the provider class's `tool_strategy` attribute (`"native"` by default). IRIS callers can pass `tool_strategy`
+the provider class's `tool_strategy` attribute (`"native"` by default, `"mcp"` for a CLI added with `register_cli_preset`). IRIS callers can pass `tool_strategy`
 explicitly in `node_kwargs`; the legacy `supports_tools` kwarg remains
 accepted for backward compatibility.
 

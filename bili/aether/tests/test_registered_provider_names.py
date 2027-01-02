@@ -4,6 +4,8 @@ Such a provider has no ``LLM_MODELS`` entry, so ``<provider_type>:<model>`` is
 the only way an ``AgentSpec`` can reach it.
 """
 
+import sys
+
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.tools import tool
@@ -22,6 +24,7 @@ from bili.aether.runtime.executor import execute_mas
 from bili.aether.schema import AgentSpec, MASConfig, OutputFormat, WorkflowType
 from bili.iris.config.llm_config import LLM_MODELS
 from bili.iris.providers.base import LLMProvider
+from bili.iris.providers.cli_presets import CliPreset, register_cli_preset
 from bili.iris.providers.registry import PROVIDER_REGISTRY
 
 TOY = "toy_echo"
@@ -148,6 +151,30 @@ def test_declared_strategy_runs_the_prompted_tool_loop(register, monkeypatch):
     result = node({"messages": []})
     assert calls == ["tide"]
     assert "done" in result["messages"][-1].content
+
+
+def test_agent_with_a_tool_runs_on_a_registered_cli_preset(register, monkeypatch):
+    """A CLI cannot bind tools, so the agent must not take the native path."""
+
+    @tool
+    def lookup(word: str) -> str:
+        """Look a word up."""
+        return word
+
+    preset = CliPreset(
+        command=[sys.executable, "-c", "print('hello from the CLI')"], prompt_via="arg"
+    )
+    # register() puts the registry back; register_cli_preset() binds the preset.
+    register(TOY, ToyProvider)
+    PROVIDER_REGISTRY.unregister(TOY)
+    register_cli_preset(TOY, preset)
+    assert resolve_tool_strategy(f"{TOY}:x") == "mcp"
+    assert resolve_supports_tools(f"{TOY}:x") is False
+
+    monkeypatch.setattr(llm_resolver, "resolve_tools", lambda agent: [lookup])
+    node = generate_agent_node(_agent(tools=["lookup"]))
+    result = node({"messages": []})
+    assert "hello from the CLI" in result["messages"][-1].content
 
 
 def test_catalog_key_wins_over_a_registered_provider(register):
