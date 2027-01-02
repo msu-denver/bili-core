@@ -51,6 +51,10 @@ class CliPresetProvider(LLMProvider):
     #: is bound to.  Set by :meth:`for_preset`; ``None`` in the base class.
     _preset: Optional[Any] = None  # CliPreset -- kept as Any to avoid circular import
 
+    #: A CLI model has no ``bind_tools``: its agent's tools reach the CLI over
+    #: MCP, as for the CLI models in the catalog.
+    tool_strategy = "mcp"
+
     def _resolve_kwargs(self, overrides: dict) -> dict:
         """Merge caller-supplied *overrides* with preset defaults.
 
