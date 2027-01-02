@@ -552,7 +552,7 @@ def _forward_cli_subprocess_kwargs(
     agent: AgentSpec,
     provider: str,
     kwargs: Dict[str, Any],
-    model_settings_for: Optional[str] = None,
+    first_cli: Optional[str] = None,
 ) -> None:
     """Forward ``AgentSpec.cli_subprocess_*`` fields into *kwargs* for CLI providers.
 
@@ -564,11 +564,12 @@ def _forward_cli_subprocess_kwargs(
     :param agent: The ``AgentSpec`` whose ``cli_subprocess_*`` fields may be set.
     :param provider: The resolved provider type string (e.g. ``"cli_claude_code"``).
     :param kwargs: The in-progress ``load_model`` kwargs dict; updated in place.
-    :param model_settings_for: The one CLI provider type that
-        ``cli_subprocess_model`` and ``cli_subprocess_reasoning_effort`` were
-        written for, or ``None`` for *provider* itself.  Their values belong to
-        one CLI (a Claude model name means nothing to Codex), so any other
-        keeps its own defaults.
+    :param first_cli: The provider type of the CLI that comes before *provider*
+        in the fallback chain, or ``None`` when *provider* is the first one.
+        ``cli_subprocess_model`` is only for the first CLI: a later one is there
+        for when that model fails, so it runs its own default.
+        ``cli_subprocess_reasoning_effort`` also reaches a later fallback on the
+        same CLI, but no other, since each CLI has its own levels.
     """
     if not provider.startswith("cli"):
         return
@@ -589,23 +590,29 @@ def _forward_cli_subprocess_kwargs(
     if agent.cli_subprocess_retry_backoff is not None:
         kwargs["retry_backoff_seconds"] = agent.cli_subprocess_retry_backoff
 
-    if model_settings_for not in (None, provider):
-        if agent.cli_subprocess_model or agent.cli_subprocess_reasoning_effort:
-            LOGGER.warning(
-                "Agent '%s': cli_subprocess_model and "
-                "cli_subprocess_reasoning_effort apply to '%s' and not to the "
-                "fallback provider '%s', which uses its own defaults.",
-                agent.agent_id,
-                model_settings_for,
-                provider,
-            )
-        return
+    not_applied = []
 
     if agent.cli_subprocess_model is not None:
-        kwargs["model"] = agent.cli_subprocess_model
+        if first_cli is None:
+            kwargs["model"] = agent.cli_subprocess_model
+        else:
+            not_applied.append("cli_subprocess_model")
 
     if agent.cli_subprocess_reasoning_effort is not None:
-        kwargs["reasoning_effort"] = agent.cli_subprocess_reasoning_effort
+        if first_cli in (None, provider):
+            kwargs["reasoning_effort"] = agent.cli_subprocess_reasoning_effort
+        else:
+            not_applied.append("cli_subprocess_reasoning_effort")
+
+    if not_applied:
+        LOGGER.warning(
+            "Agent '%s': %s not applied to the fallback provider '%s', which "
+            "uses its own default; '%s' comes first in the chain.",
+            agent.agent_id,
+            " and ".join(not_applied),
+            provider,
+            first_cli,
+        )
 
 
 def _resolve_structured_schema(agent: AgentSpec, provider: str) -> Optional[dict]:
@@ -777,8 +784,8 @@ def create_llm(agent: AgentSpec) -> Any:
     # Build the ordered fallback chain from the AgentSpec's fallback_models
     # list.  Each model name is resolved exactly like the primary model_name.
     fallback_chain: List[Tuple[str, Dict[str, Any]]] = []
-    # The first CLI in the chain, the primary included, is the one the agent's
-    # cli_subprocess_model and cli_subprocess_reasoning_effort are for.
+    # The first CLI in the chain, the primary included: cli_subprocess_model is
+    # only for that one (see _forward_cli_subprocess_kwargs).
     first_cli = provider if provider.startswith("cli") else None
     for fb_model_name in agent.fallback_models:
         # Resolved through the same entry point as the primary, so a bare
@@ -803,9 +810,9 @@ def create_llm(agent: AgentSpec) -> Any:
         fb_schema = _resolve_structured_schema(agent, fb_provider)
         if fb_schema is not None:
             fb_kwargs["structured_output_schema"] = fb_schema
+        _forward_cli_subprocess_kwargs(agent, fb_provider, fb_kwargs, first_cli)
         if first_cli is None and fb_provider.startswith("cli"):
             first_cli = fb_provider
-        _forward_cli_subprocess_kwargs(agent, fb_provider, fb_kwargs, first_cli)
         fallback_chain.append((fb_provider, fb_kwargs))
         LOGGER.debug(
             "Agent '%s': registered fallback provider=%s, model_id=%s (%s)",
@@ -995,7 +1002,9 @@ def resolve_tools(agent: AgentSpec) -> list:
         return []
 
     try:
-        from bili.iris.config.tool_config import TOOLS as TOOL_CONFIG  # noqa: E402  pylint: disable=import-outside-toplevel
+        from bili.iris.config.tool_config import (  # noqa: E402  pylint: disable=import-outside-toplevel
+            TOOLS as TOOL_CONFIG,
+        )
         from bili.iris.loaders.tools_loader import (  # noqa: E402  pylint: disable=import-outside-toplevel
             initialize_tools,
         )

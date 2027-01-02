@@ -222,7 +222,7 @@ agents:
 | `model_name` | No | `None` | LLM model (e.g., `gpt-4`, `claude-sonnet-3-5-20241022`) |
 | `temperature` | No | `0.0` | LLM sampling temperature (0.0-2.0) |
 | `max_tokens` | No | `None` | Maximum tokens in LLM response |
-| `fallback_models` | No | `[]` | Ordered fallback model names tried on a transient error from `model_name`. For an agent with tools on a model with native tool calling, each fallback needs native tool calling too. A fallback that runs a CLI gets the `cli_subprocess_*` settings; `cli_subprocess_model` and `cli_subprocess_reasoning_effort` only if it is the same CLI as the first one in the chain |
+| `fallback_models` | No | `[]` | Ordered fallback model names tried on a transient error from `model_name`. For an agent with tools on a model with native tool calling, each fallback needs native tool calling too. A fallback that runs a CLI gets the `cli_subprocess_*` settings; but `cli_subprocess_model` is only for the first CLI in the chain, and `cli_subprocess_reasoning_effort` for that one and fallbacks on the same CLI |
 | `cli_subprocess_timeout` | No | `None` | Per-call subprocess timeout in seconds for CLI-backed providers; `None` uses the preset default (1800s), `0` disables the timeout entirely. See [Human-in-the-Loop](#human-in-the-loop) for the `ask_user` CLI-path caveat. |
 | `system_prompt` | No | `None` | Instructions for the LLM. No fixed length cap — checked against the bound model's own declared input-token limit when `model_name` resolves to a catalog entry with a known limit; unconstrained otherwise. See [`get_prompt_length_limit()`](#per-model-prompt-length-limits). |
 | `capabilities` | No | `[]` | Agent capabilities (free-form strings) |

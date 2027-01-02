@@ -79,7 +79,21 @@ def test_fallback_on_another_cli_keeps_its_own_model(caplog):
         ("cli_claude_code", {**_RUN_SETTINGS, **_MODEL_SETTINGS}),
         ("cli_codex", _RUN_SETTINGS),
     ]
-    assert "not to the fallback provider 'cli_codex'" in caplog.text
+    assert (
+        "cli_subprocess_model and cli_subprocess_reasoning_effort not applied "
+        "to the fallback provider 'cli_codex'" in caplog.text
+    )
+
+
+def test_fallback_on_the_same_cli_does_not_repeat_the_failed_model(caplog):
+    """It is there for when the first model fails, so it runs the CLI's default."""
+    with caplog.at_level(logging.WARNING):
+        loaded = _cli_settings_per_model("cli_codex:a", ["cli_codex:b"])
+    assert loaded == [
+        ("cli_codex", {**_RUN_SETTINGS, **_MODEL_SETTINGS}),
+        ("cli_codex", {**_RUN_SETTINGS, "reasoning_effort": "high"}),
+    ]
+    assert "cli_subprocess_model not applied" in caplog.text
 
 
 def test_model_settings_are_for_the_first_cli_of_the_chain():
@@ -91,7 +105,7 @@ def test_model_settings_are_for_the_first_cli_of_the_chain():
         ("cli_codex", {**_RUN_SETTINGS, **_MODEL_SETTINGS}),
         ("remote_openai", {}),
         ("cli_claude_code", _RUN_SETTINGS),
-        ("cli_codex", {**_RUN_SETTINGS, **_MODEL_SETTINGS}),
+        ("cli_codex", {**_RUN_SETTINGS, "reasoning_effort": "high"}),
     ]
 
 
